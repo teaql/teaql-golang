@@ -310,6 +310,7 @@ type UserContext struct {
 	currentFixEvidence                []FixEvidence
 	lastFixEvidence                   []FixEvidence
 	entityReferenceCodec              EntityReferenceCodec
+	objectReferenceCodec              ObjectReferenceCodec
 	businessIDProfileFactory          BusinessIDProfileFactory
 	businessIDKeyProvider             BusinessIDKeyProvider
 	businessIDService                 BusinessIDService
