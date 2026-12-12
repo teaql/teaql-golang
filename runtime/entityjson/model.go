@@ -111,11 +111,12 @@ type schema struct {
 // Model is an immutable, model-local registry. It does not register entity names
 // globally, and its copied definitions cannot be changed through caller slices.
 type Model struct {
-	mapping  IdentityMapping
-	declared map[string]bool
-	schemas  map[string]*schema
-	profile  runtime.JsonFieldNamingProfile
-	limits   Limits
+	mapping            IdentityMapping
+	declared           map[string]bool
+	schemas            map[string]*schema
+	duplicateKSMLTypes bool
+	profile            runtime.JsonFieldNamingProfile
+	limits             Limits
 }
 
 var profiles = []runtime.JsonFieldNamingProfile{runtime.JsonFieldCamelCase, runtime.JsonFieldSnakeCase, runtime.JsonFieldPascalCase}
@@ -208,6 +209,7 @@ func NewModel(definitions []Schema, profile runtime.JsonFieldNamingProfile, limi
 			}
 		}
 	}
+	m.duplicateKSMLTypes = hasDuplicateKSMLTypes(m.schemas)
 	return m, nil
 }
 

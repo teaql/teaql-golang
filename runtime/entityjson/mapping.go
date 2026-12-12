@@ -28,6 +28,18 @@ func ksmlType(name string) string {
 	return out.String()
 }
 
+// Protected references bind identity to the exact KSML spelling of the type.
+func hasDuplicateKSMLTypes(schemas map[string]*schema) bool {
+	seen := make(map[string]bool, len(schemas))
+	for _, s := range schemas {
+		if seen[s.ksmlType] {
+			return true
+		}
+		seen[s.ksmlType] = true
+	}
+	return false
+}
+
 // WithKSMLTypes supplies original source spellings for host type names whose
 // mapping cannot be inferred. The registry for other callers stays immutable.
 func (m *Model) WithKSMLTypes(overrides map[string]string) (*Model, error) {
@@ -45,11 +57,19 @@ func (m *Model) WithKSMLTypes(overrides map[string]string) (*Model, error) {
 		copySchema.ksmlType = canonical
 		view.schemas[name] = &copySchema
 	}
+	view.duplicateKSMLTypes = hasDuplicateKSMLTypes(view.schemas)
+	if view.mapping != nil && view.duplicateKSMLTypes {
+		return nil, failure(string(runtime.ReferenceConfiguration), runtime.Location(), "")
+	}
 	return &view, nil
 }
+
 func (m *Model) WithIdentityMapping(mapping IdentityMapping) (*Model, error) {
 	if mapping == nil || mapping.Member() == "" || m.declared[mapping.Member()] {
 		return nil, failure("REFERENCE_FIELD_COLLISION", runtime.Location(), "")
+	}
+	if m.duplicateKSMLTypes {
+		return nil, failure(string(runtime.ReferenceConfiguration), runtime.Location(), "")
 	}
 	view := *m
 	view.mapping = mapping

@@ -284,3 +284,73 @@ func TestIdentityInputAndCollisions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProtectedModelRequiresUniqueKSMLTypes(t *testing.T) {
+	ctx := newContext(t)
+	fields := []entityjson.Field{{CanonicalName: "id", Kind: entityjson.ID}, {CanonicalName: "version", Kind: entityjson.Version}}
+	for _, tc := range []struct {
+		name, other string
+		overrides   map[string]string
+	}{
+		{"inferred names collide", "Order_Item", nil},
+		{"override matches inferred name", "Invoice", map[string]string{"Invoice": "order_item"}},
+		{"explicit names collide", "Invoice", map[string]string{"OrderItem": "source.Line", "Invoice": "source.Line"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkIdentity := func(model *entityjson.Model, native, canonical string) {
+				t.Helper()
+				token, err := ctx.ProtectObjectReference(canonical, runtime.ObjectIdentity{ObjectID: 3, ObjectVersion: 0})
+				if err != nil {
+					t.Fatal(err)
+				}
+				record, err := model.Parse(native, []byte(`{"_secureDocRef":"`+token+`"}`))
+				if err != nil || record["id"].V != uint64(3) {
+					t.Fatalf("%s identity: %v", native, err)
+				}
+			}
+			base, err := entityjson.NewModel([]entityjson.Schema{
+				{EntityType: "OrderItem", Fields: fields}, {EntityType: tc.other, Fields: fields},
+			}, runtime.JsonFieldCamelCase, entityjson.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ambiguous := base
+			if tc.overrides != nil {
+				ambiguous, err = base.WithKSMLTypes(tc.overrides)
+				if err != nil {
+					t.Fatal(err)
+				}
+				bound, err := BindJSON(base, ctx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if view, err := bound.WithKSMLTypes(tc.overrides); view != nil || errorCode(err) != string(runtime.ReferenceConfiguration) {
+					t.Fatalf("remap of protected model returned %v, %v", view, err)
+				}
+				checkIdentity(bound, "OrderItem", "order_item")
+				checkIdentity(bound, "Invoice", "invoice")
+			}
+			if _, err := ambiguous.Parse(tc.other, []byte(`{"id":"3"}`)); err != nil {
+				t.Fatalf("ordinary JSON failed: %v", err)
+			}
+			resolved, err := ambiguous.WithKSMLTypes(map[string]string{"OrderItem": "source.Item", tc.other: "source.item"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if view, err := BindJSON(ambiguous, ctx, nil); view != nil || errorCode(err) != string(runtime.ReferenceConfiguration) {
+				t.Fatalf("binding ambiguous model returned %v, %v", view, err)
+			}
+			bound, err := BindJSON(resolved, ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Swapping two exact spellings in one override leaves the final registry unique.
+			swapped, err := bound.WithKSMLTypes(map[string]string{"OrderItem": "source.item", tc.other: "source.Item"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkIdentity(swapped, "OrderItem", "source.item")
+			checkIdentity(swapped, tc.other, "source.Item")
+		})
+	}
+}
