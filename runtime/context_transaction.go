@@ -303,7 +303,7 @@ func (c *UserContext) transactionView() *UserContext {
 		checkerMessageRenderer: c.checkerMessageRenderer, checkerMessageWarning: c.checkerMessageWarning,
 		mutationPolicyRegistry: c.mutationPolicyRegistry, mutationPolicyApprovalProvider: c.mutationPolicyApprovalProvider,
 		mutationGovernanceSink: c.mutationGovernanceSink, emittedMutationGovernanceWarnings: make(map[string]struct{}),
-		businessClock: c.businessClock, entityReferenceCodec: c.entityReferenceCodec, businessIDProfileFactory: c.businessIDProfileFactory,
+		businessClock: c.businessClock, entityReferenceCodec: c.entityReferenceCodec, objectReferenceCodec: c.objectReferenceCodec, businessIDProfileFactory: c.businessIDProfileFactory,
 		businessIDKeyProvider: c.businessIDKeyProvider, businessIDService: c.businessIDService,
 		schemaExecutor: c.schemaExecutor, internalIDGenerator: c.internalIDGenerator,
 	}

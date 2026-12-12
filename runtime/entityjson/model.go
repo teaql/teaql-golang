@@ -102,17 +102,20 @@ func (e *Error) ToWire() WireError {
 func (e *Error) MarshalJSON() ([]byte, error) { return json.Marshal(e.ToWire()) }
 
 type schema struct {
-	fields []Field
-	byKey  map[string]Field
-	names  map[runtime.JsonFieldNamingProfile]map[string]Field
+	ksmlType, idKey, versionKey string
+	fields                      []Field
+	byKey                       map[string]Field
+	names                       map[runtime.JsonFieldNamingProfile]map[string]Field
 }
 
 // Model is an immutable, model-local registry. It does not register entity names
 // globally, and its copied definitions cannot be changed through caller slices.
 type Model struct {
-	schemas map[string]*schema
-	profile runtime.JsonFieldNamingProfile
-	limits  Limits
+	mapping  IdentityMapping
+	declared map[string]bool
+	schemas  map[string]*schema
+	profile  runtime.JsonFieldNamingProfile
+	limits   Limits
 }
 
 var profiles = []runtime.JsonFieldNamingProfile{runtime.JsonFieldCamelCase, runtime.JsonFieldSnakeCase, runtime.JsonFieldPascalCase}
@@ -138,12 +141,12 @@ func NewModel(definitions []Schema, profile runtime.JsonFieldNamingProfile, limi
 	if limits.MaxDepth > 64 {
 		return nil, fmt.Errorf("entity JSON depth must not exceed 64")
 	}
-	m := &Model{schemas: make(map[string]*schema), profile: profile, limits: limits}
+	m := &Model{declared: make(map[string]bool), schemas: make(map[string]*schema), profile: profile, limits: limits}
 	for _, definition := range definitions {
 		if strings.TrimSpace(definition.EntityType) == "" || m.schemas[definition.EntityType] != nil {
 			return nil, fmt.Errorf("invalid or duplicate entity JSON type")
 		}
-		s := &schema{fields: append([]Field(nil), definition.Fields...), byKey: make(map[string]Field), names: make(map[runtime.JsonFieldNamingProfile]map[string]Field)}
+		s := &schema{ksmlType: ksmlType(definition.EntityType), fields: append([]Field(nil), definition.Fields...), byKey: make(map[string]Field), names: make(map[runtime.JsonFieldNamingProfile]map[string]Field)}
 		canonical, keys := make(map[string]bool), make(map[string]bool)
 		for i, field := range s.fields {
 			if field.RecordName == "" {
@@ -172,6 +175,16 @@ func NewModel(definitions []Schema, profile runtime.JsonFieldNamingProfile, limi
 			}
 			canonical[field.CanonicalName], keys[field.RecordName] = true, true
 			s.byKey[field.RecordName] = field
+			m.declared[field.RecordName] = true
+			if field.RelationName != "" {
+				m.declared[field.RelationName] = true
+			}
+			switch field.Kind {
+			case ID:
+				s.idKey = field.RecordName
+			case Version:
+				s.versionKey = field.RecordName
+			}
 		}
 		for _, p := range profiles {
 			names := make(map[string]Field)
@@ -181,6 +194,7 @@ func NewModel(definitions []Schema, profile runtime.JsonFieldNamingProfile, limi
 						return nil, fmt.Errorf("ambiguous entity JSON field spelling")
 					}
 					names[spelling] = field
+					m.declared[spelling] = true
 				}
 			}
 			s.names[p] = names
@@ -326,26 +340,38 @@ func validJSONText(payload []byte) bool {
 }
 
 func (m *Model) Parse(entityType string, payload []byte, options ...runtime.JsonFieldNamingProfile) (core.Record, error) {
+	return m.ParseAt(entityType, payload, runtime.Location(), options...)
+}
+
+func (m *Model) ParseAt(entityType string, payload []byte, location runtime.ObjectLocation, options ...runtime.JsonFieldNamingProfile) (core.Record, error) {
 	profile, err := m.checkedProfile(options)
 	if err != nil {
 		return nil, err
 	}
+	root, err := m.parseRoot(payload)
+	if err != nil {
+		return nil, err
+	}
+	return m.readEntity(entityType, root, profile, location, location.InstancePathWith(profile))
+}
+
+func (m *Model) parseRoot(payload []byte) (node, error) {
 	if len(payload) > m.limits.MaxBytes {
-		return nil, failure("WIRE_JSON_LIMIT", runtime.Location(), "")
+		return node{}, failure("WIRE_JSON_LIMIT", runtime.Location(), "")
 	}
 	if !validJSONText(payload) {
-		return nil, failure("WIRE_INVALID_TEXT", runtime.Location(), "")
+		return node{}, failure("WIRE_INVALID_TEXT", runtime.Location(), "")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.UseNumber()
 	root, err := m.readNode(decoder, 0)
 	if err != nil {
-		return nil, err
+		return node{}, err
 	}
 	if _, err = decoder.Token(); err != io.EOF {
-		return nil, failure("WIRE_INVALID_JSON", runtime.Location(), "")
+		return node{}, failure("WIRE_INVALID_JSON", runtime.Location(), "")
 	}
-	return m.readEntity(entityType, root, profile, runtime.Location(), "")
+	return root, nil
 }
 
 func (m *Model) readEntity(entityType string, value node, profile runtime.JsonFieldNamingProfile, location runtime.ObjectLocation, path string) (core.Record, error) {
@@ -358,7 +384,15 @@ func (m *Model) readEntity(entityType string, value node, profile runtime.JsonFi
 		return nil, failure("WIRE_ENTITY_OBJECT_REQUIRED", location, path)
 	}
 	record := make(core.Record)
+	if m.mapping != nil {
+		if err := m.readIdentity(s, properties, profile, location, path, record); err != nil {
+			return nil, err
+		}
+	}
 	for _, property := range properties {
+		if m.mapping != nil && property.name == m.mapping.Member() {
+			continue
+		}
 		childPath := pointer(path, property.name)
 		field, ok := s.names[profile][property.name]
 		if !ok {
@@ -374,7 +408,15 @@ func (m *Model) readEntity(entityType string, value node, profile runtime.JsonFi
 		}
 		if field.Kind == Reference {
 			if target, object := value.TryObject(); object {
-				id, known := target["id"]
+				idKey := "id"
+				if m.mapping != nil {
+					idKey = m.schemas[field.Target].idKey
+				}
+				id, known := target[idKey]
+				if m.mapping != nil && !known {
+					record[field.RelationName] = value
+					continue
+				}
 				if _, valid := id.V.(uint64); !known || !valid {
 					return nil, failure("WIRE_REFERENCE_ID_REQUIRED", childLocation, childPath)
 				}
@@ -501,6 +543,9 @@ func (m *Model) readValue(field Field, value node, profile runtime.JsonFieldNami
 			record, err := m.readEntity(field.Target, value, profile, location, path)
 			return core.ValObject(record), err
 		}
+		if m.mapping != nil {
+			return core.Value{}, failure("REFERENCE_RAW_IDENTITY", location, path)
+		}
 		return m.readValue(Field{Kind: ID}, value, profile, location, path)
 	case Many:
 		items, ok := value.value.(array)
@@ -583,12 +628,16 @@ func (w *writer) quoted(text string, location runtime.ObjectLocation, path strin
 // Serialize accepts a generated Document or a selected runtime Record. It does
 // not mutate the record, fill omitted fields or expand a scalar FK via I/O.
 func (m *Model) Serialize(entityType string, value any, options ...runtime.JsonFieldNamingProfile) ([]byte, error) {
+	return m.SerializeAt(entityType, value, runtime.Location(), options...)
+}
+
+func (m *Model) SerializeAt(entityType string, value any, location runtime.ObjectLocation, options ...runtime.JsonFieldNamingProfile) ([]byte, error) {
 	profile, err := m.checkedProfile(options)
 	if err != nil {
 		return nil, err
 	}
 	w := &writer{max: m.limits.MaxBytes}
-	if err := m.writeEntity(w, entityType, value, profile, runtime.Location(), "", 0, make(map[uintptr]bool)); err != nil {
+	if err := m.writeEntity(w, entityType, value, profile, location, location.InstancePathWith(profile), 0, make(map[uintptr]bool)); err != nil {
 		return nil, err
 	}
 	return w.Bytes(), nil
@@ -631,25 +680,59 @@ func (m *Model) writeEntity(w *writer, entityType string, value any, profile run
 		return err
 	}
 	first := true
+	if m.mapping != nil {
+		member := m.mapping.Member()
+		if _, collision := record[member]; collision {
+			return failure("REFERENCE_FIELD_COLLISION", location, path)
+		}
+		newEntity, known := value.(interface{ IsNew() bool })
+		token, err := m.mapping.Write(s.ksmlType, record[s.idKey], record[s.versionKey], known && newEntity.IsNew(), location, path)
+		if err != nil {
+			return err
+		}
+		if token != "" {
+			if err = w.quoted(member, location, path); err != nil {
+				return err
+			}
+			if err = w.add(":", location, path); err != nil {
+				return err
+			}
+			if err = w.quoted(token, location, path); err != nil {
+				return err
+			}
+			first = false
+		}
+	}
 	for _, field := range s.fields {
+		if m.mapping != nil && (field.Kind == ID || field.Kind == Version) {
+			continue
+		}
 		value, present := record[field.RecordName]
 		childLocation, childPath := location.Property(field.CanonicalName), pointer(path, profile.Render(field.CanonicalName))
 		if field.Kind == Reference {
-			if detail, selected := record[field.RelationName]; selected && !detail.IsNull() {
+			detail, selected := record[field.RelationName]
+			if m.mapping != nil && selected && detail.IsNull() && !present {
+				value, present = detail, true
+			}
+			if selected && !detail.IsNull() {
 				var id core.Value
+				idKey := "id"
+				if m.mapping != nil {
+					idKey = m.schemas[field.Target].idKey
+				}
 				known := false
 				switch target := detail.V.(type) {
 				case core.Record:
-					id, known = target["id"]
+					id, known = target[idKey]
 				case Document:
 					if reflect.ValueOf(target).Kind() == reflect.Ptr && !reflect.ValueOf(target).IsNil() {
-						id, known = target.LoadedJSONFields()["id"]
+						id, known = target.LoadedJSONFields()[idKey]
 					}
 				}
-				if !known || id.IsNull() {
+				if m.mapping == nil && (!known || id.IsNull()) {
 					return failure("WIRE_REFERENCE_ID_REQUIRED", childLocation, childPath)
 				}
-				if present && (value.IsNull() || known && !sameID(value, id)) {
+				if present && (value.IsNull() || known && !id.IsNull() && !sameID(value, id)) {
 					return failure("WIRE_REFERENCE_ID_MISMATCH", childLocation, childPath)
 				}
 				value, present = detail, true
@@ -683,6 +766,9 @@ func (m *Model) writeEntity(w *writer, entityType string, value any, profile run
 		sort.Strings(keys)
 		for _, name := range keys {
 			childLocation, childPath := location.Property(name), pointer(path, name)
+			if m.mapping != nil && name == m.mapping.Member() {
+				return failure("REFERENCE_FIELD_COLLISION", childLocation, childPath)
+			}
 			_, collision := s.byKey[name]
 			for _, names := range s.names {
 				if _, known := names[name]; known {
@@ -854,6 +940,9 @@ func (m *Model) writeValue(w *writer, field Field, value core.Value, profile run
 		switch value.V.(type) {
 		case core.Record, Document:
 			return m.writeEntity(w, field.Target, value.V, profile, location, path, depth, active)
+		}
+		if m.mapping != nil {
+			return m.writeEntity(w, field.Target, core.Record{m.schemas[field.Target].idKey: value}, profile, location, path, depth, active)
 		}
 		return m.writeValue(w, Field{Kind: ID}, value, profile, location, path, depth, active)
 	case Many:
