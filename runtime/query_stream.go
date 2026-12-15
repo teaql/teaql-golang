@@ -53,9 +53,10 @@ func ExecuteTypedStream[T any](ctx context.Context, executor data_service.Stream
 	completed := false
 	defer func() {
 		outcome, kind := "success", ""
-		if !completed {
+		switch {
+		case !completed:
 			outcome, kind = "failure", "stream_interrupted"
-		} else if err != nil {
+		case err != nil:
 			outcome, kind = "failure", RuntimeErrorType(err)
 			if streamdelivery.Cancelled(err) {
 				outcome = "cancelled"

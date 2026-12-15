@@ -39,11 +39,12 @@ func prefixBatchResponsibility(request MutationRequest, reason string) {
 			}
 			root = node
 			*lineage = append((*lineage)[:index], (*lineage)[index+1:]...)
-		} else {
-			root.EntityType, root.Name = node.EntityType, node.EntityType
-			if root.EntityType == "" {
-				root.EntityType, root.Name = node.Name, node.Name
-			}
+			*lineage = append([]*core.TraceNode{root}, *lineage...)
+			return
+		}
+		root.EntityType, root.Name = node.EntityType, node.EntityType
+		if root.EntityType == "" {
+			root.EntityType, root.Name = node.Name, node.Name
 		}
 		*lineage = append([]*core.TraceNode{root}, *lineage...)
 		return

@@ -88,11 +88,14 @@ func (l ObjectLocation) InstancePathWith(profile JsonFieldNamingProfile) string 
 	parts := make([]string, 0, len(l.Segments))
 	for _, segment := range l.Segments {
 		value := ""
-		if segment.Property != nil {
-			value = profile.Render(*segment.Property)
-		} else {
+		renderSegment := func() {
+			if segment.Property != nil {
+				value = profile.Render(*segment.Property)
+				return
+			}
 			value = strconv.Itoa(*segment.Index)
 		}
+		renderSegment()
 		value = strings.ReplaceAll(strings.ReplaceAll(value, "~", "~0"), "/", "~1")
 		parts = append(parts, value)
 	}
@@ -110,11 +113,11 @@ func (l ObjectLocation) render(transform func(string) string) string {
 				result.WriteByte('.')
 			}
 			result.WriteString(transform(*segment.Property))
-		} else {
-			result.WriteString("[")
-			result.WriteString(strconv.Itoa(*segment.Index))
-			result.WriteString("]")
+			continue
 		}
+		result.WriteString("[")
+		result.WriteString(strconv.Itoa(*segment.Index))
+		result.WriteString("]")
 	}
 	return result.String()
 }

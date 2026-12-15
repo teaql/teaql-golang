@@ -317,11 +317,12 @@ func (g *preparedProviderGuard) mutate(ctx context.Context, request data_service
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.inflight--
-		if !finished {
+		switch {
+		case !finished:
 			g.poison(preparedIncomplete(g.state.plan.RootEntity))
-		} else if err != nil {
+		case err != nil:
 			g.poison(err)
-		} else if len(indexes) == 1 && result != nil {
+		case len(indexes) == 1 && result != nil:
 			if version, present := result.PersistedRecord["version"]; present {
 				if number, ok := version.TryI64(); ok {
 					g.resultVersions[indexes[0]] = number

@@ -635,9 +635,9 @@ func decodeSqliteRowWithResultTypes(cols []string, colTypes []*sql.ColumnType, v
 		case int64:
 			if dbType == "NUMERIC" || dbType == "DECIMAL" {
 				return nil, fmt.Errorf("legacy SQLite NUMERIC Decimal column %s may have lost precision; migrate to TEAQL_DECIMAL_TEXT", colName)
-			} else {
-				record[colName] = core.ValI64(v)
+
 			}
+			record[colName] = core.ValI64(v)
 		case float64:
 			if math.IsNaN(v) || math.IsInf(v, 0) {
 				return nil, fmt.Errorf("non-finite SQLite result in column %s", colName)

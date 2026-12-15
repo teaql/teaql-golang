@@ -456,12 +456,7 @@ func (s *TextDiagnosticSQLLogSink) WriteSQLLog(metadata data_service.ExecutionMe
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	duration := metadata.EndedAt.Sub(metadata.StartedAt).Microseconds()
-	summary := ""
-	if metadata.ResultCount != nil {
-		summary = fmt.Sprintf("%d rows returned", *metadata.ResultCount)
-	} else if metadata.AffectedRows != nil {
-		summary = fmt.Sprintf("%d rows affected", *metadata.AffectedRows)
-	}
+	summary := sqlRowSummary(metadata)
 	fmt.Fprintf(s.writer, "[TeaQL SQL][%s][%dus] %s outcome=%s comment=%q purpose=%q auditReason=%q traceChain=%v tracePath=%v mutationLineage=%v\nSQL omission reason: %s\nDebug SQL: %s\n",
 		strings.ToLower(string(metadata.Operation)), duration, summary, metadata.ExecutionOutcome,
 		sqlLogText(metadata.Comment), sqlLogText(metadata.Purpose), sqlLogText(metadata.AuditReason), metadata.RequestTraceChain, metadata.TraceChain,
@@ -490,12 +485,7 @@ func (s *SensitiveDiagnosticSQLLogSink) WriteSQLLog(metadata data_service.Execut
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	duration := metadata.EndedAt.Sub(metadata.StartedAt).Microseconds()
-	summary := ""
-	if metadata.ResultCount != nil {
-		summary = fmt.Sprintf("%d rows returned", *metadata.ResultCount)
-	} else if metadata.AffectedRows != nil {
-		summary = fmt.Sprintf("%d rows affected", *metadata.AffectedRows)
-	}
+	summary := sqlRowSummary(metadata)
 	fmt.Fprintf(s.writer, "[TeaQL SENSITIVE SQL][%s][%dus] %s outcome=%s comment=%q purpose=%q auditReason=%q traceChain=%v tracePath=%v mutationLineage=%v\nSQL omission reason: %s\nDebug SQL: %s\n",
 		strings.ToLower(string(metadata.Operation)), duration, summary, metadata.ExecutionOutcome,
 		sqlLogText(metadata.Comment), sqlLogText(metadata.Purpose), sqlLogText(metadata.AuditReason), metadata.RequestTraceChain, metadata.TraceChain,
@@ -991,11 +981,12 @@ func (c *UserContext) observeGraphSave(parent stdcontext.Context, work func(stdc
 	operationContext, operation := StartRuntimeOperation(parent, c.RuntimeTelemetry(), NewRuntimeOperation("mutation", "graph.save", nil))
 	completed := false
 	defer func() {
-		if err != nil {
+		switch {
+		case err != nil:
 			FailRuntimeOperation(operation, err)
-		} else if !completed {
+		case !completed:
 			operation.Failure("graph_interrupted")
-		} else {
+		default:
 			operation.Success(nil)
 		}
 	}()
@@ -1022,21 +1013,9 @@ func (c *UserContext) executeGraphSave(operationContext stdcontext.Context, work
 		return preparedMutationChanged(guard.state.plan.RootEntity, "metadata")
 	}
 	scope := c.contextTransaction
-	var transaction data_service.Transaction
-	if scope != nil {
-		if err := scope.requireWritable(); err != nil {
-			return err
-		}
-		transaction = scope.bound
-	} else {
-		executor, ok := provider.(data_service.TransactionExecutor)
-		if !ok {
-			return fmt.Errorf("configured dataService does not support graph transactions")
-		}
-		transaction, err = executor.Begin(operationContext)
-		if err != nil {
-			return err
-		}
+	transaction, err := graphTransaction(operationContext, scope, provider)
+	if err != nil {
+		return err
 	}
 	// The carrier follows the actual transaction instead of rewriting c.Context.
 	transaction = bindGraphTelemetryTransaction(transaction, operationContext, guard)
@@ -1055,21 +1034,17 @@ func (c *UserContext) executeGraphSave(operationContext stdcontext.Context, work
 				}
 				if scope != nil {
 					scope.enlistGraph(c)
-				} else {
-					_ = transaction.Rollback(operationContext)
-					for index := len(c.graphRollbackActions) - 1; index >= 0; index-- {
-						c.graphRollbackActions[index]()
-					}
+					return
+				}
+				_ = transaction.Rollback(operationContext)
+				for index := len(c.graphRollbackActions) - 1; index >= 0; index-- {
+					c.graphRollbackActions[index]()
 				}
 			}()
 		}
 		c.graphSaveMu.Lock()
 		c.resources["dataService"] = provider
-		if hadIDGenerator {
-			c.resources["idGenerator"] = originalIDGenerator
-		} else {
-			delete(c.resources, "idGenerator")
-		}
+		c.restoreGraphResource("idGenerator", originalIDGenerator, hadIDGenerator)
 		c.graphSaveActive = false
 		c.graphCommitActions = nil
 		c.graphReadbackActions = nil
@@ -1125,17 +1100,17 @@ func (c *UserContext) executeGraphSave(operationContext stdcontext.Context, work
 		if rollbackErr != nil {
 			err = fmt.Errorf("graph save failed: %w; rollback failed: %v", err, rollbackErr)
 		}
-	} else {
-		transactionFinished = true
-		c.graphSaveMu.Lock()
-		if state := c.preparedGraphSnapshot; state != nil {
-			state.contextFixCommitted = true
-		}
-		c.graphSaveMu.Unlock()
-		for _, action := range c.graphCommitActions {
-			if actionErr := action(); actionErr != nil && err == nil {
-				err = &GraphCommittedError{Cause: actionErr}
-			}
+		return err
+	}
+	transactionFinished = true
+	c.graphSaveMu.Lock()
+	if state := c.preparedGraphSnapshot; state != nil {
+		state.contextFixCommitted = true
+	}
+	c.graphSaveMu.Unlock()
+	for _, action := range c.graphCommitActions {
+		if actionErr := action(); actionErr != nil && err == nil {
+			err = &GraphCommittedError{Cause: actionErr}
 		}
 	}
 
@@ -1316,10 +1291,10 @@ func (c *UserContext) sendEvent(context stdcontext.Context, event *RawAuditEvent
 	defer func() {
 		if err != nil {
 			FailRuntimeOperation(scope, err)
-		} else {
-			emitDiagnosticSafely(func() { c.logAuditEvent(event) })
-			scope.Success(nil)
+			return
 		}
+		emitDiagnosticSafely(func() { c.logAuditEvent(event) })
+		scope.Success(nil)
 	}()
 	if c.standardAuditSink != nil {
 		if err = c.standardAuditSink.OnEvent(c, event); err != nil {
@@ -1700,7 +1675,9 @@ func (c *UserContext) SetUserIdentifier(val any) {
 	c.resources["set_user_identifier"] = val
 	if value, ok := val.(string); ok {
 		c.userIdentifier = value
-	} else if val == nil {
+		return
+	}
+	if val == nil {
 		c.userIdentifier = ""
 	}
 }
@@ -1818,10 +1795,12 @@ func (c *UserContext) checkAndFixWithReferences(input *CheckAndFixInput, referen
 	}
 	// A configured Fix may repair inputs. Validate its final values, even when
 	// the application intentionally supplies no model checker.
-	if input.Entity != entity || input.Operation != operation {
-		results = append(results, CheckResult{RuleID: "invalid_type", EntityType: entity,
-			CanonicalLocation: Location(), Message: "Fix cannot change mutation identity or operation"})
-	} else {
+	validateFixedInput := func() error {
+		if input.Entity != entity || input.Operation != operation {
+			results = append(results, CheckResult{RuleID: "invalid_type", EntityType: entity,
+				CanonicalLocation: Location(), Message: "Fix cannot change mutation identity or operation"})
+			return nil
+		}
 		if err := c.mapCheckerInput(input, true); err != nil {
 			return checkerMappingError(entity, err)
 		}
@@ -1829,6 +1808,10 @@ func (c *UserContext) checkAndFixWithReferences(input *CheckAndFixInput, referen
 		results = append(results, c.checkFiniteFloatingValues(input)...)
 		results = append(results, c.checkIntegralValues(input, references)...)
 		results = append(results, c.checkBooleanValues(input, results)...)
+		return nil
+	}
+	if err := validateFixedInput(); err != nil {
+		return err
 	}
 	if len(results) != 0 {
 		// A customer registry may reuse its result slice. Bind identity and
@@ -2123,4 +2106,36 @@ func (c *UserContext) UnlockRemote(key string) {
 	if provider, ok := c.GetResource("RemoteLockProvider").(RemoteLockProvider); ok {
 		provider.UnlockRemote(c.Context, key)
 	}
+}
+
+func sqlRowSummary(metadata data_service.ExecutionMetadata) string {
+	if metadata.ResultCount != nil {
+		return fmt.Sprintf("%d rows returned", *metadata.ResultCount)
+	}
+	if metadata.AffectedRows != nil {
+		return fmt.Sprintf("%d rows affected", *metadata.AffectedRows)
+	}
+	return ""
+}
+
+func graphTransaction(ctx stdcontext.Context, scope *contextTransaction, provider any) (data_service.Transaction, error) {
+	if scope != nil {
+		if err := scope.requireWritable(); err != nil {
+			return nil, err
+		}
+		return scope.bound, nil
+	}
+	executor, ok := provider.(data_service.TransactionExecutor)
+	if !ok {
+		return nil, fmt.Errorf("configured dataService does not support graph transactions")
+	}
+	return executor.Begin(ctx)
+}
+
+func (c *UserContext) restoreGraphResource(name string, value any, present bool) {
+	if present {
+		c.resources[name] = value
+		return
+	}
+	delete(c.resources, name)
 }

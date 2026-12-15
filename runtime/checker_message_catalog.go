@@ -215,13 +215,13 @@ func renderCheckerTemplate(template checkerMessageTemplate, args map[string]stri
 				value = "-"
 			}
 			out.WriteString(value)
-		} else {
-			value := node.literal
-			if project != nil {
-				value = project(value)
-			}
-			out.WriteString(value)
+			continue
 		}
+		value := node.literal
+		if project != nil {
+			value = project(value)
+		}
+		out.WriteString(value)
 	}
 	return out.String()
 }

@@ -92,9 +92,9 @@ func (e *Error) ToWire() WireError {
 	for _, segment := range e.Location.Segments {
 		if segment.Property != nil {
 			segments = append(segments, runtime.WireLocationSegment{Kind: "property", Name: *segment.Property})
-		} else {
-			segments = append(segments, runtime.WireLocationSegment{Kind: "index", Index: segment.Index})
+			continue
 		}
+		segments = append(segments, runtime.WireLocationSegment{Kind: "index", Index: segment.Index})
 	}
 	return WireError{e.Code, segments, e.InstancePath, e.Message}
 }
@@ -408,32 +408,32 @@ func (m *Model) readEntity(entityType string, value node, profile runtime.JsonFi
 		if err != nil {
 			return nil, err
 		}
-		if field.Kind == Reference {
-			if target, object := value.TryObject(); object {
-				idKey := "id"
-				if m.mapping != nil {
-					idKey = m.schemas[field.Target].idKey
-				}
-				id, known := target[idKey]
-				if m.mapping != nil && !known {
-					record[field.RelationName] = value
-					continue
-				}
-				if _, valid := id.V.(uint64); !known || !valid {
-					return nil, failure("WIRE_REFERENCE_ID_REQUIRED", childLocation, childPath)
-				}
-				record[field.RecordName], record[field.RelationName] = id, value
-			} else {
-				record[field.RecordName] = value
-				if value.IsNull() {
-					record[field.RelationName] = core.ValNull()
-				} else {
-					record[field.RelationName] = core.ValObject(core.Record{"id": value})
-				}
-			}
-		} else {
+		if field.Kind != Reference {
 			record[field.RecordName] = value
+			continue
 		}
+		if target, object := value.TryObject(); object {
+			idKey := "id"
+			if m.mapping != nil {
+				idKey = m.schemas[field.Target].idKey
+			}
+			id, known := target[idKey]
+			if m.mapping != nil && !known {
+				record[field.RelationName] = value
+				continue
+			}
+			if _, valid := id.V.(uint64); !known || !valid {
+				return nil, failure("WIRE_REFERENCE_ID_REQUIRED", childLocation, childPath)
+			}
+			record[field.RecordName], record[field.RelationName] = id, value
+			continue
+		}
+		record[field.RecordName] = value
+		if value.IsNull() {
+			record[field.RelationName] = core.ValNull()
+			continue
+		}
+		record[field.RelationName] = core.ValObject(core.Record{"id": value})
 	}
 	return record, nil
 }

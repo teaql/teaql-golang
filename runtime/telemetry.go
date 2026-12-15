@@ -66,11 +66,13 @@ type RuntimeTelemetryCompletionScope interface {
 func CompleteRuntimeOperation(scope RuntimeTelemetryScope, outcome string, attributes map[string]RuntimeAttributeValue, kind string) {
 	if detailed, ok := scope.(RuntimeTelemetryCompletionScope); ok {
 		detailed.CompleteRuntimeOperation(outcome, attributes, kind)
-	} else if outcome == "success" {
-		scope.Success(attributes)
-	} else {
-		scope.Failure(kind)
+		return
 	}
+	if outcome == "success" {
+		scope.Success(attributes)
+		return
+	}
+	scope.Failure(kind)
 }
 
 type RuntimeTelemetry interface {
@@ -120,9 +122,9 @@ type runtimeErrorObservation interface{ failureWithError(error) }
 func FailRuntimeOperation(scope RuntimeTelemetryScope, err error) {
 	if local, ok := scope.(runtimeErrorObservation); ok {
 		local.failureWithError(err)
-	} else {
-		scope.Failure(RuntimeErrorType(err))
+		return
 	}
+	scope.Failure(RuntimeErrorType(err))
 }
 
 func (s *failOpenRuntimeTelemetryScope) failureWithError(err error) {

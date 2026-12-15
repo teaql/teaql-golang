@@ -122,9 +122,9 @@ func (e *NotLoadedError) Error() string {
 	for _, segment := range wire.Location {
 		if segment.Kind == "index" {
 			location = location.At(*segment.Index)
-		} else {
-			location = location.Property(segment.Name)
+			continue
 		}
+		location = location.Property(segment.Name)
 	}
 	return fmt.Sprintf("TeaQLNotLoadedError: access_path=%s break_point=%s — select the missing field or relation expression=%s",
 		location.NativePath(), wire.BreakPoint, wire.ExpressionWithBrokenPoint)

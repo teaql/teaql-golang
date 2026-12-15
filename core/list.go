@@ -84,10 +84,10 @@ func (s *SmartList[T]) MergeBy(incoming []T, keyFn func(T) any) {
 		k := keyFn(item)
 		if idx, ok := positions[k]; ok {
 			s.Data[idx] = item
-		} else {
-			positions[k] = len(s.Data)
-			s.Data = append(s.Data, item)
+			continue
 		}
+		positions[k] = len(s.Data)
+		s.Data = append(s.Data, item)
 	}
 }
 

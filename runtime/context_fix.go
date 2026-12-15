@@ -39,9 +39,9 @@ func (c *UserContext) captureInputContextFix(input *CheckAndFixInput) func() {
 					input.Values = make(core.Record)
 				}
 				input.Values[field] = core.CloneValue(value)
-			} else {
-				delete(input.Values, field)
+				continue
 			}
+			delete(input.Values, field)
 		}
 	}
 }
@@ -111,9 +111,11 @@ func (c *UserContext) ApplyContextFix(input *CheckAndFixInput, field, function s
 	}()
 	var value core.Value
 	var err error
-	if resolver, ok := c.GetResource("contextFixResolver").(ContextFixResolver); ok && resolver != nil {
-		value, err = resolver.ResolveContextFix(c, input, field, function, append([]string(nil), arguments...))
-	} else {
+	resolveValue := func() {
+		if resolver, ok := c.GetResource("contextFixResolver").(ContextFixResolver); ok && resolver != nil {
+			value, err = resolver.ResolveContextFix(c, input, field, function, append([]string(nil), arguments...))
+			return
+		}
 		switch function {
 		case "now":
 			value = core.ValTimestamp(input.Now.UnixMilli())
@@ -130,6 +132,7 @@ func (c *UserContext) ApplyContextFix(input *CheckAndFixInput, field, function s
 			err = fmt.Errorf("Context function requires a configured resolver")
 		}
 	}
+	resolveValue()
 	if err != nil {
 		return invalid()
 	}
@@ -231,9 +234,9 @@ func (c *UserContext) CaptureContextFixUndo(entity string, currentBase func() *c
 			storage := storageNames[field]
 			if value, present := values[storage]; present {
 				base.PutDynamic(storage, core.CloneValue(value))
-			} else {
-				base.RemoveDynamic(storage)
+				continue
 			}
+			base.RemoveDynamic(storage)
 		}
 		actual := owner
 		if assigned, ok := state.assignments[preparedEntityKey(owner)]; ok {

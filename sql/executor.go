@@ -425,15 +425,15 @@ func (e *SqlDataServiceExecutor) mutatePrepared(context stdcontext.Context, requ
 		if err := audits.capture(context, request, result); err != nil {
 			return nil, err
 		}
-	} else {
-		delivery, err := mutationaudit.Prepare(context, request, result)
-		if err != nil {
-			return nil, err
-		}
-		if delivery != nil {
-			if err := deliverCommittedAudit(delivery); err != nil {
-				return result, &ds.MutationCommittedError{Cause: err}
-			}
+		return result, nil
+	}
+	delivery, err := mutationaudit.Prepare(context, request, result)
+	if err != nil {
+		return nil, err
+	}
+	if delivery != nil {
+		if err := deliverCommittedAudit(delivery); err != nil {
+			return result, &ds.MutationCommittedError{Cause: err}
 		}
 	}
 	return result, nil

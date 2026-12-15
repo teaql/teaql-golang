@@ -20,7 +20,8 @@ func (p *DummySchemaProvider) GetEntity(name string) *core.EntityDescriptor {
 	d := core.NewEntityDescriptor(name)
 	d.TabName = name // Use exact name since we created tables as User, Product, "Order"
 
-	if name == "User" {
+	switch name {
+	case "User":
 		d.Properties = []*core.PropertyDescriptor{
 			core.NewPropertyDescriptor("id", core.TypeI64).ColumnName("id").Id(),
 			core.NewPropertyDescriptor("username", core.TypeText),
@@ -29,7 +30,7 @@ func (p *DummySchemaProvider) GetEntity(name string) *core.EntityDescriptor {
 			core.NewPropertyDescriptor("createdAt", core.TypeText),
 			core.NewPropertyDescriptor("version", core.TypeI64).Version(),
 		}
-	} else if name == "Product" {
+	case "Product":
 		d.Properties = []*core.PropertyDescriptor{
 			core.NewPropertyDescriptor("id", core.TypeI64).ColumnName("id").Id(),
 			core.NewPropertyDescriptor("name", core.TypeText),
@@ -37,7 +38,7 @@ func (p *DummySchemaProvider) GetEntity(name string) *core.EntityDescriptor {
 			core.NewPropertyDescriptor("stock", core.TypeI64),
 			core.NewPropertyDescriptor("version", core.TypeI64).Version(),
 		}
-	} else if name == "Order" {
+	case "Order":
 		d.TabName = `"Order"`
 		d.Properties = []*core.PropertyDescriptor{
 			core.NewPropertyDescriptor("id", core.TypeI64).ColumnName("id").Id(),

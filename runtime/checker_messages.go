@@ -234,11 +234,14 @@ func renderNaturalChecker(config checkerMessageConfig, result *CheckResult, secr
 	}
 	presentation := forced
 	if presentation == nil {
-		if state, ok := naturalCheckerState(*result); ok {
-			presentation = state.snapshot.Relocate(result.ObjectLocation())
-		} else {
+		capturePresentation := func() {
+			if state, ok := naturalCheckerState(*result); ok {
+				presentation = state.snapshot.Relocate(result.ObjectLocation())
+				return
+			}
 			presentation = CaptureCheckerPresentation(config.model, "", result.ObjectLocation())
 		}
+		capturePresentation()
 	}
 	if ready, output, plan := renderPreparedCheckerPlan(config, result, presentation, automatic, secrets); ready {
 		for _, code := range output.Warnings {
@@ -288,16 +291,19 @@ func renderNaturalChecker(config checkerMessageConfig, result *CheckResult, secr
 	var output CheckerMessageOutput
 	var err error
 	var plan *checkerMessagePlan
-	if _, standard := config.renderer.(standardCheckerMessageRenderer); standard {
-		plan = prepareCheckerMessagePlan(config, result, secrets)
-		output = plan.render(presentation, result, config.locale)
-	} else {
+	renderMessage := func() {
+		if _, standard := config.renderer.(standardCheckerMessageRenderer); standard {
+			plan = prepareCheckerMessagePlan(config, result, secrets)
+			output = plan.render(presentation, result, config.locale)
+			return
+		}
 		if selection.application {
 			selection.template = projectCheckerNodes(selection.template, secrets)
 		}
 		output, err = safeCheckerMessageRenderer(config.renderer, CheckerMessageRequest{presentation, safeCheckerPatterns(config.catalog, selection.locale, secrets), selection, args})
 		output.Message = scrubCheckerText(output.Message, secrets)
 	}
+	renderMessage()
 	if err != nil || strings.TrimSpace(output.Message) == "" {
 		warn(CheckerMessageRenderFallback)
 		output = presentation.Render(builtinCheckerMessages, builtinCheckerMessages.Select(config.locale, "checker.invalid", presentation.shape), nil)

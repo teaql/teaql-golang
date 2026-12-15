@@ -28,19 +28,22 @@ func (c *UserContext) checkIntegralValues(input *CheckAndFixInput, references *d
 		}
 		var valid bool
 		message := "Expected an exact signed 64-bit integer"
-		if property.DataType == core.TypeU64 {
-			_, valid = value.TryU64()
-			if !valid {
-				valid = references.allows(field, value)
+		checkIntegral := func() {
+			if property.DataType == core.TypeU64 {
+				_, valid = value.TryU64()
+				if !valid {
+					valid = references.allows(field, value)
+				}
+				message = "Expected an exact unsigned 64-bit integer"
+				return
 			}
-			message = "Expected an exact unsigned 64-bit integer"
-		} else {
 			_, valid = value.TryI64()
 			if property.IsInt32 {
 				_, valid = value.TryI32()
 				message = "Expected an exact signed 32-bit integer"
 			}
 		}
+		checkIntegral()
 		if !valid {
 			results = append(results, CheckResult{RuleID: "invalid_type", EntityType: input.Entity,
 				CanonicalLocation: Location().Property(field), Message: message})

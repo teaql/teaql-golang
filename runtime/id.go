@@ -195,14 +195,7 @@ func (g *SnowflakeIdGenerator) GenerateId(entity string) (uint64, error) {
 		timestamp = waitUntilNextMillis(g.state.lastTimestamp)
 	}
 
-	if timestamp == g.state.lastTimestamp {
-		g.state.sequence = (g.state.sequence + 1) & SnowflakeSequenceMask
-		if g.state.sequence == 0 {
-			timestamp = waitUntilNextMillis(g.state.lastTimestamp)
-		}
-	} else {
-		g.state.sequence = 0
-	}
+	timestamp = g.advanceSequence(timestamp)
 
 	g.state.lastTimestamp = timestamp
 
@@ -217,6 +210,18 @@ func (g *SnowflakeIdGenerator) GenerateId(entity string) (uint64, error) {
 		g.state.sequence
 
 	return id, nil
+}
+
+func (g *SnowflakeIdGenerator) advanceSequence(timestamp uint64) uint64 {
+	if timestamp != g.state.lastTimestamp {
+		g.state.sequence = 0
+		return timestamp
+	}
+	g.state.sequence = (g.state.sequence + 1) & SnowflakeSequenceMask
+	if g.state.sequence == 0 {
+		timestamp = waitUntilNextMillis(g.state.lastTimestamp)
+	}
+	return timestamp
 }
 
 var (

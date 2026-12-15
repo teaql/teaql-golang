@@ -672,25 +672,28 @@ func (d *DefaultSqlDialect) CompileDelete(entity *core.EntityDescriptor, command
 			return nil, ErrMissingVersionProperty(entity.Name)
 		}
 
+		next := int64(-1)
 		if command.ExpectedVersion != nil {
-			next, err := core.VersionAfterSoftDelete(*command.ExpectedVersion)
+			var err error
+			next, err = core.VersionAfterSoftDelete(*command.ExpectedVersion)
 			if err != nil {
 				return nil, ErrMutationVersion(err)
 			}
-			d.bindField(&params, core.ValI64(next), entity, versionProperty.Name)
-		} else {
-			d.bindField(&params, core.ValI64(-1), entity, versionProperty.Name)
 		}
+		d.bindField(&params, core.ValI64(next), entity, versionProperty.Name)
 		d.bindField(&params, command.Id, entity, idProperty.Name)
 		predicates := []string{fmt.Sprintf("%s = %s", d.Dialect.QuoteIdent(idProperty.ColName), d.Dialect.Placeholder(len(params)))}
 
-		if command.ExpectedVersion != nil {
-			d.bindField(&params, core.ValI64(*command.ExpectedVersion), entity, versionProperty.Name)
-			predicates = append(predicates, fmt.Sprintf("%s = %s", d.Dialect.QuoteIdent(versionProperty.ColName), d.Dialect.Placeholder(len(params))))
-		} else {
+		bindExpectedVersion := func() {
+			if command.ExpectedVersion != nil {
+				d.bindField(&params, core.ValI64(*command.ExpectedVersion), entity, versionProperty.Name)
+				predicates = append(predicates, fmt.Sprintf("%s = %s", d.Dialect.QuoteIdent(versionProperty.ColName), d.Dialect.Placeholder(len(params))))
+				return
+			}
 			// A trusted blind delete must not rewrite an existing tombstone.
 			predicates = append(predicates, fmt.Sprintf("%s >= 1", d.Dialect.QuoteIdent(versionProperty.ColName)))
 		}
+		bindExpectedVersion()
 		var err error
 		predicates, params, err = d.appendMutationGuards(entity, predicates, params, command.Guards)
 		if err != nil {
@@ -802,11 +805,14 @@ func (d *DefaultSqlDialect) columnSql(entity *core.EntityDescriptor, field strin
 func (d *DefaultSqlDialect) orderBySql(entity *core.EntityDescriptor, orderBy *core.OrderBy, params *[]core.Value) (string, error) {
 	var field string
 	var err error
-	if orderBy.Expr != nil {
-		field, err = d.compileExpr(entity, orderBy.Expr, params)
-	} else {
+	resolveOrderField := func() {
+		if orderBy.Expr != nil {
+			field, err = d.compileExpr(entity, orderBy.Expr, params)
+			return
+		}
 		field, err = d.columnSql(entity, orderBy.Field)
 	}
+	resolveOrderField()
 	if err != nil {
 		return "", err
 	}

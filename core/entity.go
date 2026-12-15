@@ -214,21 +214,21 @@ func BaseEntityDataFromRecord(record Record) (*BaseEntityData, error) {
 	b.identityProjection = true
 
 	if idVal, ok := record["id"]; ok {
-		if id, ok := idVal.TryU64(); ok {
-			b.Id = id
-			b.idLoaded = true
-		} else {
+		id, ok := idVal.TryU64()
+		if !ok {
 			return nil, NewEntityError("BaseEntity", fmt.Sprintf("invalid id field: %v", idVal))
 		}
+		b.Id = id
+		b.idLoaded = true
 	}
 
 	if versionVal, ok := record["version"]; ok {
-		if version, ok := versionVal.TryI64(); ok {
-			b.Version = version
-			b.versionLoaded = true
-		} else {
+		version, ok := versionVal.TryI64()
+		if !ok {
 			return nil, NewEntityError("BaseEntity", fmt.Sprintf("invalid version field: %v", versionVal))
 		}
+		b.Version = version
+		b.versionLoaded = true
 	}
 
 	for k, v := range record {

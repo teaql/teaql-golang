@@ -213,18 +213,19 @@ func projectedSQLMetadata(metadata data_service.ExecutionMetadata, allow bool) d
 		policy := bindingLogPolicy(metadata, i)
 		policies[i] = policy
 		masked[i] = bindingIsMasked(policy, allow)
-		if masked[i] {
-			secrets = append(secrets, logValueStrings(value)...)
-			_, typedNull := value.V.(core.DataType)
-			if value.V == nil || typedNull {
-				values[i] = value
-			} else if policy == "masked" {
-				values[i] = businessMaskValue(value)
-			} else {
-				values[i] = core.ValText("[REDACTED]")
-			}
-		} else {
+		if !masked[i] {
 			values[i] = cloneLogValue(value)
+			continue
+		}
+		secrets = append(secrets, logValueStrings(value)...)
+		_, typedNull := value.V.(core.DataType)
+		switch {
+		case value.V == nil || typedNull:
+			values[i] = value
+		case policy == "masked":
+			values[i] = businessMaskValue(value)
+		default:
+			values[i] = core.ValText("[REDACTED]")
 		}
 	}
 	// Readback binds only an ID, but its inherited intent can mention sensitive
@@ -269,20 +270,21 @@ func projectedSQLMetadata(metadata data_service.ExecutionMetadata, allow bool) d
 	rendered := omitted
 	previousOmission := metadata.OmissionReason
 	metadata.OmissionReason = ""
-	if previousOmission != "" {
+	switch {
+	case previousOmission != "":
 		switch previousOmission {
 		case "untrusted-literal-sql", "policy-count-mismatch", "mask-count-mismatch", "unsupported-or-mismatched-bindings", "unavailable-sql":
 			metadata.OmissionReason = previousOmission
 		default:
 			metadata.OmissionReason = "unavailable-sql"
 		}
-	} else if unsafe {
+	case unsafe:
 		metadata.OmissionReason = "untrusted-literal-sql"
-	} else if !policiesValid {
+	case !policiesValid:
 		metadata.OmissionReason = "policy-count-mismatch"
-	} else if !flagsValid {
+	case !flagsValid:
 		metadata.OmissionReason = "mask-count-mismatch"
-	} else {
+	default:
 		kind := sql.DatabaseKindSQLite
 		if metadata.Backend == "postgresql" || (metadata.Backend == "" && numberedLogBind.MatchString(metadata.ParameterizedSQL)) {
 			kind = sql.DatabaseKindPostgreSQL
@@ -293,23 +295,14 @@ func projectedSQLMetadata(metadata data_service.ExecutionMetadata, allow bool) d
 		value, err := sql.RenderSQLLog(metadata.ParameterizedSQL, values, masked, kind)
 		if err != nil {
 			metadata.OmissionReason = "unsupported-or-mismatched-bindings"
-		} else {
-			prefix := "-- TeaQL MASKED; NOT REPLAYABLE\n"
-			if allow {
-				prefix = "-- TeaQL DEBUG PLAINTEXT; EXPLICIT OPT-IN\n"
-				for _, flag := range masked {
-					if flag {
-						prefix = "-- TeaQL DEBUG PLAINTEXT; EXPLICIT OPT-IN; PARTIALLY MASKED; NOT REPLAYABLE\n"
-						break
-					}
-				}
-			}
-			rendered = prefix + value
+			break
 		}
+		rendered = sqlLogPrefix(allow, masked) + value
 	}
-	if unsafe {
+	switch {
+	case unsafe:
 		metadata.ParameterizedSQL = omitted
-	} else if !metadata.GeneratedSQL {
+	case !metadata.GeneratedSQL:
 		// Trusted compiled SQL contains bindings, not their values. Substring
 		// scrubbing here could replace the digit 1 in LIMIT 10000 or a table name
 		// that happens to equal a sensitive value, corrupting repeat projection.
@@ -345,4 +338,16 @@ func projectedSQLMetadata(metadata data_service.ExecutionMetadata, allow bool) d
 		metadata = rememberSQLProjection(metadata, remembered)
 	}
 	return metadata
+}
+
+func sqlLogPrefix(allow bool, masked []bool) string {
+	if !allow {
+		return "-- TeaQL MASKED; NOT REPLAYABLE\n"
+	}
+	for _, flag := range masked {
+		if flag {
+			return "-- TeaQL DEBUG PLAINTEXT; EXPLICIT OPT-IN; PARTIALLY MASKED; NOT REPLAYABLE\n"
+		}
+	}
+	return "-- TeaQL DEBUG PLAINTEXT; EXPLICIT OPT-IN\n"
 }

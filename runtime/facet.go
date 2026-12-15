@@ -83,11 +83,14 @@ func captureQueryPlan(query *core.SelectQuery, options *core.QueryOptions, queri
 		var childQuery *core.SelectQuery
 		var childPlan *FacetPlan
 		var err error
-		if load.Selection != nil {
-			childQuery, childPlan, err = captureSelection(load.Selection, queries, optionsStack)
-		} else {
+		captureChild := func() {
+			if load.Selection != nil {
+				childQuery, childPlan, err = captureSelection(load.Selection, queries, optionsStack)
+				return
+			}
 			childQuery, childPlan, err = captureQueryPlan(load.Query, nil, queries, optionsStack)
 		}
+		captureChild()
 		if err != nil {
 			return nil, nil, err
 		}

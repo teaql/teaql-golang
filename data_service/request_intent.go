@@ -125,11 +125,14 @@ func (r *QueryRequest) DeriveAggregate(query *core.SelectQuery, operation *core.
 		return nil, err
 	}
 	var err error
-	if parent.Parent().IsFacetOperation() {
-		parent, err = parent.Parent().Helper(query.Entity, "aggregate "+parent.Parent().Relation())
-	} else {
+	bindAggregateScope := func() {
+		if parent.Parent().IsFacetOperation() {
+			parent, err = parent.Parent().Helper(query.Entity, "aggregate "+parent.Parent().Relation())
+			return
+		}
 		parent, err = parent.Operation(*operation)
 	}
+	bindAggregateScope()
 	if err != nil {
 		return nil, err
 	}

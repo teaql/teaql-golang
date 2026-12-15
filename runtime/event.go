@@ -160,14 +160,11 @@ func RecoveredWithOldValues(entity string, id core.Value, expectedVersion int64,
 	if err != nil {
 		return nil, err
 	}
-	var newValues core.Record
+	newValues := make(core.Record)
 	if oldValues != nil {
-		newValues = make(core.Record)
 		for k, v := range *oldValues {
 			newValues[k] = v
 		}
-	} else {
-		newValues = make(core.Record)
 	}
 	newValues["id"] = id
 	newValues["version"] = core.ValI64(recoveredVersion)
@@ -371,9 +368,10 @@ func buildSafeAuditField(fieldName string, rawValue *string, auditMaskFields []s
 
 	value := raw
 	shouldMask = credentialLogName(fieldName) || (shouldMask && !allowPlaintext)
-	if credentialLogName(fieldName) {
+	switch {
+	case credentialLogName(fieldName):
 		value = "[REDACTED]"
-	} else if shouldMask {
+	case shouldMask:
 		value = MaskAuditValue(raw)
 	}
 
@@ -475,10 +473,9 @@ func (e *RawAuditEvent) buildSafeEvent(auditMaskFields []string, auditValueMaxLe
 	}
 	intentValues := append([]string(nil), secrets...)
 	intentValues = append(intentValues, inheritedIntentSecrets(e.inheritedIntent, allow)...)
-	if e.TargetID != nil {
-		intentValues = append(intentValues, logValueStrings(*e.TargetID)...)
-	} else if id, ok := e.Values["id"]; ok {
-		intentValues = append(intentValues, logValueStrings(id)...)
+	target := e.auditTargetID()
+	if target != nil {
+		intentValues = append(intentValues, logValueStrings(*target)...)
 	}
 	sort.Slice(intentValues, func(i, j int) bool { return len(intentValues[i]) > len(intentValues[j]) })
 	trace := core.CloneTraceNodes(e.TraceChain)
@@ -498,11 +495,8 @@ func (e *RawAuditEvent) buildSafeEvent(auditMaskFields []string, auditValueMaxLe
 	// change id, and a delete has no new field values at all. Preserve the
 	// authoritative target separately while owning its snapshot.
 	var targetID *core.Value
-	if e.TargetID != nil {
-		value := core.CloneValue(*e.TargetID)
-		targetID = &value
-	} else if id, present := e.Values["id"]; present {
-		value := core.CloneValue(id)
+	if target != nil {
+		value := core.CloneValue(*target)
 		targetID = &value
 	}
 	return &SafeAuditEvent{
@@ -579,4 +573,14 @@ func (s *InMemoryRawAuditEventSink) OnEvent(context *UserContext, event *RawAudi
 
 type AppAuditEventSink interface {
 	OnSafeEvent(context *UserContext, event *SafeAuditEvent) error
+}
+
+func (e *RawAuditEvent) auditTargetID() *core.Value {
+	if e.TargetID != nil {
+		return e.TargetID
+	}
+	if id, ok := e.Values["id"]; ok {
+		return &id
+	}
+	return nil
 }

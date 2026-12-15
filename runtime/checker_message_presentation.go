@@ -215,10 +215,10 @@ func (m *CheckerPresentationModel) Merge(other *CheckerPresentationModel) (*Chec
 			if !reflect.DeepEqual(previous, value) {
 				return nil, checkerMessageError()
 			}
-		} else {
-			entities[key] = value
-			changed = true
+			continue
 		}
+		entities[key] = value
+		changed = true
 	}
 	if !reflect.DeepEqual(m.current, other.current) {
 		return nil, checkerMessageError()
@@ -251,7 +251,8 @@ func CaptureCheckerPresentation(model *CheckerPresentationModel, origin string, 
 	unusual := entity == nil
 	steps := []checkerPresentationStep{}
 	for _, segment := range location.Segments {
-		if segment.Property != nil {
+		switch {
+		case segment.Property != nil:
 			var descriptor *checkerPresentationField
 			if entity != nil {
 				descriptor = entity.fields[*segment.Property]
@@ -261,7 +262,7 @@ func CaptureCheckerPresentation(model *CheckerPresentationModel, origin string, 
 				entity = model.entities[descriptor.target]
 			}
 			steps = append(steps, checkerPresentationStep{identity: *segment.Property, field: descriptor})
-		} else if segment.Index != nil && *segment.Index >= 0 {
+		case segment.Index != nil && *segment.Index >= 0:
 			if len(steps) == 0 {
 				steps = append(steps, checkerPresentationStep{})
 				unusual = true
@@ -271,7 +272,7 @@ func CaptureCheckerPresentation(model *CheckerPresentationModel, origin string, 
 			if len(last.indices) > 1 {
 				unusual = true
 			}
-		} else {
+		default:
 			unusual = true
 		}
 	}
@@ -279,9 +280,10 @@ func CaptureCheckerPresentation(model *CheckerPresentationModel, origin string, 
 		unusual = true
 	}
 	shape := CheckerMessageTwo
-	if unusual || len(steps) > 2 {
+	switch {
+	case unusual || len(steps) > 2:
 		shape = CheckerMessageDeep
-	} else if len(steps) == 1 {
+	case len(steps) == 1:
 		shape = CheckerMessageOne
 	}
 	return &CheckerPresentation{model, origin, steps, shape}
@@ -358,23 +360,23 @@ func (p *CheckerPresentation) render(catalog *CheckerMessageCatalog, selection C
 		}
 		if len(step.indices) == 0 {
 			owners = append(owners, catalog.reference(locale, relation))
-		} else {
-			for offset, index := range step.indices {
-				name := relation
-				if offset > 0 {
-					name = current()
-				}
-				classifier := ""
-				if locale == LocaleChineseSimplified || locale == LocaleChineseTraditional {
-					classifier = "项"
-				}
-				if step.field != nil {
-					if value, ok := step.field.classifiers[locale]; ok {
-						classifier = value
-					}
-				}
-				owners = append(owners, catalog.item(locale, name, index, sanitizeCheckerLabel(classifier)))
+			continue
+		}
+		for offset, index := range step.indices {
+			name := relation
+			if offset > 0 {
+				name = current()
 			}
+			classifier := ""
+			if locale == LocaleChineseSimplified || locale == LocaleChineseTraditional {
+				classifier = "项"
+			}
+			if step.field != nil {
+				if value, ok := step.field.classifiers[locale]; ok {
+					classifier = value
+				}
+			}
+			owners = append(owners, catalog.item(locale, name, index, sanitizeCheckerLabel(classifier)))
 		}
 	}
 	args["object"], args["objectPath"] = root, root

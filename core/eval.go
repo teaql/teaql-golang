@@ -80,9 +80,10 @@ func EvalAndThen[T, U any](res *EvalResult[T], fieldName string, f func(T) *Eval
 		nextRes := f(res.Value)
 		if nextRes.Type == EvalResultNotLoaded {
 			newPath := nextRes.AttemptedPath
-			if nextRes.AttemptedPath != fieldName && nextRes.AttemptedPath != "" {
+			switch {
+			case nextRes.AttemptedPath != fieldName && nextRes.AttemptedPath != "":
 				newPath = fmt.Sprintf("%s.%s", fieldName, nextRes.AttemptedPath)
-			} else if nextRes.AttemptedPath == "" {
+			case nextRes.AttemptedPath == "":
 				newPath = fieldName
 			}
 			return EvalNotLoaded[U](nextRes.FailedNode, newPath)

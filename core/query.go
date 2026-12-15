@@ -302,7 +302,9 @@ func (q *SelectQuery) prepareForList(ceiling uint64) error {
 	}
 	if q.Slice.Limit == nil {
 		q.Slice.Limit = &ceiling
-	} else if *q.Slice.Limit > ceiling {
+		return nil
+	}
+	if *q.Slice.Limit > ceiling {
 		return fmt.Errorf("QUERY_HARD_LIMIT_EXCEEDED: requested limit %d exceeds hard limit %d", *q.Slice.Limit, ceiling)
 	}
 	// The ceiling belongs to this outer result, not its nested contributors.
@@ -348,18 +350,18 @@ func (q *SelectQuery) WithFilter(filter *Expr) *SelectQuery {
 func (q *SelectQuery) AndFilter(filter *Expr) *SelectQuery {
 	if q.Filter == nil {
 		q.Filter = filter
-	} else {
-		q.Filter = q.Filter.AndExpr(filter)
+		return q
 	}
+	q.Filter = q.Filter.AndExpr(filter)
 	return q
 }
 
 func (q *SelectQuery) OrFilter(filter *Expr) *SelectQuery {
 	if q.Filter == nil {
 		q.Filter = filter
-	} else {
-		q.Filter = q.Filter.OrExpr(filter)
+		return q
 	}
+	q.Filter = q.Filter.OrExpr(filter)
 	return q
 }
 
@@ -371,18 +373,18 @@ func (q *SelectQuery) WithHaving(having *Expr) *SelectQuery {
 func (q *SelectQuery) AndHaving(having *Expr) *SelectQuery {
 	if q.Having == nil {
 		q.Having = having
-	} else {
-		q.Having = q.Having.AndExpr(having)
+		return q
 	}
+	q.Having = q.Having.AndExpr(having)
 	return q
 }
 
 func (q *SelectQuery) OrHaving(having *Expr) *SelectQuery {
 	if q.Having == nil {
 		q.Having = having
-	} else {
-		q.Having = q.Having.OrExpr(having)
+		return q
 	}
+	q.Having = q.Having.OrExpr(having)
 	return q
 }
 

@@ -15,11 +15,11 @@ func MutationScopeForEntity(parent *MutationTraceScope, key EntityKey, intent Mu
 	}
 	reason := intent.Comment()
 	if parent != nil {
-		if text, err := requiredIntentText(local, "mutation", "comment"); err == nil {
-			reason = text
-		} else {
+		text, err := requiredIntentText(local, "mutation", "comment")
+		if err != nil {
 			return parent, nil
 		}
+		reason = text
 	}
 	node := TraceNode{Kind: "auditReason", Name: key.Entity, EntityType: key.Entity, Comment: reason}
 	if id, ok := key.ID.TryU64(); ok {

@@ -61,9 +61,9 @@ func (c CheckResult) ToWire(profile JsonFieldNamingProfile) WireCheckResult {
 	for _, segment := range location.Segments {
 		if segment.Property != nil {
 			segments = append(segments, WireLocationSegment{Kind: "property", Name: *segment.Property})
-		} else {
-			segments = append(segments, WireLocationSegment{Kind: "index", Index: segment.Index})
+			continue
 		}
+		segments = append(segments, WireLocationSegment{Kind: "index", Index: segment.Index})
 	}
 	return WireCheckResult{c.RuleID, c.EntityType, segments, location.InstancePathWith(profile), c.SourceInstancePath, c.InputValue, c.SystemValue, c.Message}
 }

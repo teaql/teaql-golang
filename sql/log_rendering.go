@@ -27,11 +27,14 @@ func RenderSQLLog(query string, params []core.Value, masked []bool, kind Databas
 		return value
 	}
 	var result string
-	if kind == DatabaseKindPostgreSQL {
-		result = replacePostgresPlaceholders(query, params, literal)
-	} else {
+	renderPlaceholders := func() {
+		if kind == DatabaseKindPostgreSQL {
+			result = replacePostgresPlaceholders(query, params, literal)
+			return
+		}
 		result = replacePositionalPlaceholders(query, params, kind, literal)
 	}
+	renderPlaceholders()
 	if failure != nil {
 		return "", failure
 	}

@@ -30,11 +30,11 @@ func (a *Actuator) HealthHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	statusCode := http.StatusOK
 	if status == core.Down {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	} else {
-		w.WriteHeader(http.StatusOK)
+		statusCode = http.StatusServiceUnavailable
 	}
+	w.WriteHeader(statusCode)
 
 	w.Write([]byte(`{"status":"` + string(status) + `"}`))
 }

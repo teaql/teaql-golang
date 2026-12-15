@@ -130,9 +130,9 @@ func (s *RuntimeDataService) fetchAllWithIntent(context stdcontext.Context, quer
 		defer func() {
 			if err != nil {
 				FailRuntimeOperation(scope, err)
-			} else {
-				scope.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": len(rows)})
+				return
 			}
+			scope.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": len(rows)})
 		}()
 	}
 	prepared := cloneSelectQuery(query, query.Entity)
@@ -155,11 +155,11 @@ func (s *RuntimeDataService) fetchAllWithIntent(context stdcontext.Context, quer
 	if inherited != nil {
 		intent = *inherited
 	}
+	var sources []*logprivacy.IntentSource
 	if inherited != nil || len(executionQuery.Relations) > 0 || len(executionQuery.RelationAggregates) > 0 {
-		rows, err = s.fetchRows(context, executionQuery, &intent)
-	} else {
-		rows, err = s.fetchRows(context, executionQuery)
+		sources = append(sources, &intent)
 	}
+	rows, err = s.fetchRows(context, executionQuery, sources...)
 	if err != nil {
 		return nil, err
 	}
@@ -384,11 +384,10 @@ func (s *RuntimeDataService) prepareContinuousPage(context stdcontext.Context, q
 	if execution.direction == core.SortDesc {
 		seek = core.ExprLt("id", cursor.Boundary)
 	}
-	if query.Filter == nil {
-		query.Filter = seek
-	} else {
-		query.Filter = core.ExprAndNode(query.Filter, seek)
+	if query.Filter != nil {
+		seek = core.ExprAndNode(query.Filter, seek)
 	}
+	query.Filter = seek
 	execution.optimized, execution.seekCursorID = true, cursor.CursorID
 	userCtx.ObserveContinuousPage("CURSOR_SEEK", cursor.CursorID)
 	return query, execution
@@ -410,16 +409,17 @@ func (s *RuntimeDataService) registerContinuousPage(context stdcontext.Context, 
 		ExpiresAt: time.Now().Add(time.Duration(execution.ttlSeconds) * time.Second),
 	}
 	cacheContext, cacheScope := StartRuntimeOperation(context, userCtx.RuntimeTelemetry(), NewRuntimeOperation("cache", "continuous-page.put", map[string]RuntimeAttributeValue{"teaql.cache.operation": "put"}))
-	if err := userCtx.ContinuousPageCursorStore().PutContinuousPageCursor(cacheContext, cursor); err != nil {
+	switch err := userCtx.ContinuousPageCursorStore().PutContinuousPageCursor(cacheContext, cursor); {
+	case err != nil:
 		FailRuntimeOperation(cacheScope, err)
 		userCtx.ObserveContinuousPage("OFFSET_FALLBACK:STORE_UNAVAILABLE", "")
-	} else if execution.optimized {
+	case execution.optimized:
 		cacheScope.Success(map[string]RuntimeAttributeValue{"teaql.cache.result": "stored"})
 		userCtx.ObserveContinuousPage("CURSOR_SEEK", execution.seekCursorID)
-	} else if execution.originalOffset == 0 {
+	case execution.originalOffset == 0:
 		cacheScope.Success(map[string]RuntimeAttributeValue{"teaql.cache.result": "stored"})
 		userCtx.ObserveContinuousPage("OFFSET_FALLBACK:FIRST_PAGE", "")
-	} else {
+	default:
 		cacheScope.Success(map[string]RuntimeAttributeValue{"teaql.cache.result": "stored"})
 	}
 }
@@ -447,9 +447,9 @@ func (s *RuntimeDataService) fetchRows(context stdcontext.Context, query *core.S
 	defer func() {
 		if err != nil {
 			FailRuntimeOperation(scope, err)
-		} else {
-			scope.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": len(rows)})
+			return
 		}
+		scope.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": len(rows)})
 	}()
 	qExec, ok := s.executor.(data_service.QueryExecutor)
 	if !ok {
@@ -588,11 +588,7 @@ func (s *RuntimeDataService) enhanceRelations(context stdcontext.Context, parent
 		bounded := relation.IsMany && childQuery.Slice != nil && childQuery.Slice.Limit != nil
 		useProbes := false
 		if bounded {
-			if childQuery.TopNProbeThreshold != nil {
-				useProbes = *childQuery.TopNProbeThreshold > 0 && uint64(len(ids)) <= *childQuery.TopNProbeThreshold
-			} else if provider, ok := s.executor.(interface{ TopNRelationPlanPolicy() string }); ok {
-				useProbes = provider.TopNRelationPlanPolicy() == "always_probe"
-			}
+			useProbes = s.useRelationProbes(childQuery, len(ids))
 			ensureStableIDOrder(childQuery)
 		}
 		// A relation is a query of its target entity, not an authorization
@@ -635,32 +631,33 @@ func (s *RuntimeDataService) enhanceRelations(context stdcontext.Context, parent
 			"teaql.relation.configured_probe_threshold": threshold,
 			"teaql.relation.selected_plan":              plan, "teaql.relation.probe_count": probeCount,
 		}))
-		var children []core.Record
-		var err error
 		var childIntent logprivacy.IntentSource
 		if len(intent) > 0 {
 			childIntent = intent[0]
 		}
-		if useProbes {
-			children = make([]core.Record, 0)
+		fetchChildren := func() ([]core.Record, error) {
+			if !useProbes {
+				childQuery.AndFilter(core.ExprInList(relation.ForKey, ids))
+				if bounded {
+					childQuery.PartitionByField(relation.ForKey)
+				}
+				return s.fetchRows(relationContext, childQuery, &childIntent)
+			}
+			children := make([]core.Record, 0)
 			for _, id := range ids {
 				probe := cloneSelectQuery(childQuery, relation.TargetEntity)
 				probe.PartitionBy = nil
 				probe.AndFilter(core.ExprEq(relation.ForKey, id))
-				var rows []core.Record
-				rows, err = s.fetchRows(relationContext, probe, &childIntent)
+
+				rows, err := s.fetchRows(relationContext, probe, &childIntent)
 				if err != nil {
-					break
+					return nil, err
 				}
 				children = append(children, rows...)
 			}
-		} else {
-			childQuery.AndFilter(core.ExprInList(relation.ForKey, ids))
-			if bounded {
-				childQuery.PartitionByField(relation.ForKey)
-			}
-			children, err = s.fetchRows(relationContext, childQuery, &childIntent)
+			return children, nil
 		}
+		children, err := fetchChildren()
 		if err != nil {
 			FailRuntimeOperation(relationScope, err)
 			return err
@@ -825,11 +822,7 @@ func containsField(fields []string, field string) bool {
 
 func attachEmptyRelationAggregate(parents []core.Record, aggregate *core.RelationAggregate, query *core.SelectQuery) {
 	for _, parent := range parents {
-		if aggregate.SingleResult {
-			parent[aggregate.Alias] = emptyAggregateValue(query)
-		} else {
-			parent[aggregate.Alias] = core.Value{V: core.Record{}}
-		}
+		parent[aggregate.Alias] = emptyRelationValue(aggregate, query)
 	}
 }
 
@@ -851,11 +844,7 @@ func attachRelationAggregateRows(parents, rows []core.Record, relation *core.Rel
 		localKey := parentKeys[i]
 		row, found := buckets[relationKey(localKey)]
 		if !found {
-			if aggregate.SingleResult {
-				parent[aggregate.Alias] = emptyAggregateValue(query)
-			} else {
-				parent[aggregate.Alias] = core.Value{V: core.Record{}}
-			}
+			parent[aggregate.Alias] = emptyRelationValue(aggregate, query)
 			continue
 		}
 		if aggregate.SingleResult {
@@ -864,15 +853,15 @@ func attachRelationAggregateRows(parents, rows []core.Record, relation *core.Rel
 				alias = query.Aggregates[0].Alias
 			}
 			parent[aggregate.Alias] = row[alias]
-		} else {
-			values := make(core.Record, len(row))
-			for key, value := range row {
-				if key != relation.ForKey {
-					values[key] = value
-				}
-			}
-			parent[aggregate.Alias] = core.Value{V: values}
+			continue
 		}
+		values := make(core.Record, len(row))
+		for key, value := range row {
+			if key != relation.ForKey {
+				values[key] = value
+			}
+		}
+		parent[aggregate.Alias] = core.Value{V: values}
 	}
 }
 
@@ -891,18 +880,34 @@ func attachRelationRows(parents, children []core.Record, name string, relation *
 	for i, parent := range parents {
 		localKey := parentKeys[i]
 		related := buckets[relationKey(localKey)]
-		if relation.IsMany {
+		switch {
+		case relation.IsMany:
 			parent[name] = core.Value{V: related}
-		} else if len(related) > 0 {
+		case len(related) > 0:
 			parent[name] = core.Value{V: related[0]}
-		} else if localKey.V != nil {
+		case localKey.V != nil:
 			// Keep the real reference key. Absent target fields are NotLoaded,
 			// and an alternate-key relation must not invent a target ID.
 			parent[name] = core.Value{V: core.Record{relation.ForKey: core.CloneValue(localKey)}}
-		} else {
+		default:
 			parent[name] = core.ValNull()
 		}
 	}
 }
 
 // TODO: fetch entities etc
+
+func (s *RuntimeDataService) useRelationProbes(query *core.SelectQuery, count int) bool {
+	if limit := query.TopNProbeThreshold; limit != nil {
+		return *limit > 0 && uint64(count) <= *limit
+	}
+	provider, ok := s.executor.(interface{ TopNRelationPlanPolicy() string })
+	return ok && provider.TopNRelationPlanPolicy() == "always_probe"
+}
+
+func emptyRelationValue(aggregate *core.RelationAggregate, query *core.SelectQuery) core.Value {
+	if aggregate.SingleResult {
+		return emptyAggregateValue(query)
+	}
+	return core.Value{V: core.Record{}}
+}

@@ -18,13 +18,7 @@ func ExecuteTypedList[T any](context stdcontext.Context, service *RuntimeDataSer
 	}
 	context, operation := service.startListOperation(context, request.Query, request.Scope().Root())
 	defer func() {
-		if err != nil {
-			FailRuntimeOperation(operation, err)
-		} else if result == nil {
-			operation.Failure("operation_interrupted")
-		} else {
-			operation.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": len(result.Data)})
-		}
+		finishListOperation(operation, result, err)
 	}()
 	if hydrate == nil {
 		return nil, fmt.Errorf("typed list hydration must not be nil")
@@ -85,13 +79,12 @@ func (s *RuntimeDataService) FetchListWithFacetPlan(context stdcontext.Context, 
 	if err != nil {
 		return nil, err
 	}
+	query = request.Query
 	if plan == nil {
-		query, plan, err = CaptureQueryPlan(request.Query, nil)
+		query, plan, err = CaptureQueryPlan(query, nil)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		query = request.Query
 	}
 	if plan.countOperation != nil {
 		return s.FetchPageWithFacetPlan(context, query, plan)
@@ -100,13 +93,7 @@ func (s *RuntimeDataService) FetchListWithFacetPlan(context stdcontext.Context, 
 		var operation RuntimeTelemetryScope
 		context, operation = s.startListOperation(context, query, request.Scope().Root())
 		defer func() {
-			if err != nil {
-				FailRuntimeOperation(operation, err)
-			} else if result == nil {
-				operation.Failure("operation_interrupted")
-			} else {
-				operation.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": len(result.Data)})
-			}
+			finishListOperation(operation, result, err)
 		}()
 	}
 	rows, err := s.FetchAllWithFacetPlan(context, query, plan)
@@ -129,26 +116,19 @@ func (s *RuntimeDataService) FetchPageWithFacetPlan(context stdcontext.Context, 
 	if err != nil {
 		return nil, err
 	}
+	query = request.Query
 	if plan == nil {
-		query, plan, err = CaptureQueryPlan(request.Query, nil)
+		query, plan, err = CaptureQueryPlan(query, nil)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		query = request.Query
 	}
 	query = plan.WithQueryDiagnostics(query)
 	if !s.ownsListOperation(context, request.Scope().Root()) {
 		var operation RuntimeTelemetryScope
 		context, operation = s.startListOperation(context, query, request.Scope().Root())
 		defer func() {
-			if err != nil {
-				FailRuntimeOperation(operation, err)
-			} else if result == nil {
-				operation.Failure("operation_interrupted")
-			} else {
-				operation.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": len(result.Data)})
-			}
+			finishListOperation(operation, result, err)
 		}()
 	}
 	alias := "__teaql_total"
@@ -181,11 +161,14 @@ func (s *RuntimeDataService) FetchPageWithFacetPlan(context stdcontext.Context, 
 	count := func() error {
 		var scope *core.QueryRequestScope
 		var scopeErr error
-		if plan.countOperation != nil {
-			scope, scopeErr = request.Scope().Operation(*plan.countOperation)
-		} else {
+		bindCountScope := func() {
+			if plan.countOperation != nil {
+				scope, scopeErr = request.Scope().Operation(*plan.countOperation)
+				return
+			}
 			scope, scopeErr = request.Scope().Helper(query.Entity, "count matching rows")
 		}
+		bindCountScope()
 		if scopeErr != nil {
 			return scopeErr
 		}
@@ -211,28 +194,25 @@ func (s *RuntimeDataService) FetchPageWithFacetPlan(context stdcontext.Context, 
 		}
 		return nil
 	}
-	if rowsQuery.IDSetPagination != nil {
+	fetchPage := func() error {
+		if rowsQuery.IDSetPagination == nil {
+			if countErr := count(); countErr != nil {
+				return countErr
+			}
+			rows, err = s.FetchAllWithFacetPlan(context, rowsQuery, plan)
+			return err
+		}
 		rows, err = s.FetchAllWithFacetPlan(context, rowsQuery, plan)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		userContext, ok := UserContextFrom(context)
-		if ok {
-			retained, accuracy := userContext.IDSetCount()
-			if accuracy == "EXACT" {
-				total = retained
-			} else {
-				err = count()
-			}
-		} else {
-			err = count()
+		if retained, exact := exactIDSetTotal(context); exact {
+			total = retained
+			return nil
 		}
-	} else {
-		err = count()
-		if err == nil {
-			rows, err = s.FetchAllWithFacetPlan(context, rowsQuery, plan)
-		}
+		return count()
 	}
+	err = fetchPage()
 	if err != nil {
 		return nil, err
 	}
@@ -245,4 +225,25 @@ func (s *RuntimeDataService) FetchPageWithFacetPlan(context stdcontext.Context, 
 		return nil, err
 	}
 	return result, nil
+}
+
+func finishListOperation[T any](operation RuntimeTelemetryScope, result *core.SmartList[T], err error) {
+	if err != nil {
+		FailRuntimeOperation(operation, err)
+		return
+	}
+	if result == nil {
+		operation.Failure("operation_interrupted")
+		return
+	}
+	operation.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": len(result.Data)})
+}
+
+func exactIDSetTotal(ctx stdcontext.Context) (uint64, bool) {
+	user, ok := UserContextFrom(ctx)
+	if !ok {
+		return 0, false
+	}
+	retained, accuracy := user.IDSetCount()
+	return retained, accuracy == "EXACT"
 }

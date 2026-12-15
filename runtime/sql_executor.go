@@ -110,9 +110,10 @@ func (e *SqlDataServiceExecutor) Mutate(context stdcontext.Context, request data
 	}
 	context, mutationScope := StartRuntimeOperation(context, telemetry, NewRuntimeOperation("mutation", "sql.mutate", nil))
 	defer func() {
-		if err != nil {
+		switch {
+		case err != nil:
 			FailRuntimeOperation(mutationScope, err)
-		} else if result != nil {
+		case result != nil:
 			mutationScope.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": result.AffectedRows})
 		}
 	}()
@@ -159,11 +160,7 @@ func (e *SqlDataServiceExecutor) Mutate(context stdcontext.Context, request data
 	startedAt := time.Now()
 	affected, err := e.transport.ExecuteSql(context, compiled)
 	completed = true
-	if err != nil {
-		FailRuntimeOperation(providerScope, err)
-	} else {
-		providerScope.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": affected})
-	}
+	finishMutationStatement(providerScope, affected, err)
 
 	debugQuery := "" // Safety projection, not the executor, renders log literals.
 	entityName := "unknown"
@@ -234,4 +231,12 @@ func mutationCheckInput(request data_service.MutationRequest) *CheckAndFixInput 
 	default:
 		return nil
 	}
+}
+
+func finishMutationStatement(providerScope RuntimeTelemetryScope, affected uint64, err error) {
+	if err != nil {
+		FailRuntimeOperation(providerScope, err)
+		return
+	}
+	providerScope.Success(map[string]RuntimeAttributeValue{"teaql.result.cardinality": affected})
 }

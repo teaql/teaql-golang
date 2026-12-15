@@ -42,9 +42,9 @@ func emitSearchWarnings(warnings []DynamicSearchWarning, sink func(DynamicSearch
 	for _, warning := range warnings {
 		if sink != nil {
 			sink(warning)
-		} else {
-			log.Printf("%s entity=%s clause=%s fieldPath=<omitted>", warning.Code, warning.Entity, warning.Clause)
+			continue
 		}
+		log.Printf("%s entity=%s clause=%s fieldPath=<omitted>", warning.Code, warning.Entity, warning.Clause)
 	}
 }
 
@@ -133,17 +133,8 @@ func NormalizeDynamicSearch(source []byte, entity string, models map[string]Sear
 			if operator == "$contains" && kind != "string" {
 				return nil, searchError("string operator on non-string field")
 			}
-			if list, ok := value.([]any); ok {
-				if operator != "$in" && operator != "$notIn" {
-					return nil, searchError("unexpected value list")
-				}
-				for _, item := range list {
-					if !validSearchScalar(item, kind) {
-						return nil, searchError("invalid known-field value")
-					}
-				}
-			} else if !validSearchScalar(value, kind) {
-				return nil, searchError("invalid known-field value")
+			if err := validateSearchValue(value, operator, kind); err != nil {
+				return nil, err
 			}
 			result.Filter[path] = predicate
 		}
@@ -284,4 +275,22 @@ func MergeDynamicSearch(base *SelectQuery, source []byte, models map[string]Sear
 	}
 	emitSearchWarnings(normalized.Warnings, sink)
 	return query, normalized.Warnings, nil
+}
+
+func validateSearchValue(value any, operator, kind string) error {
+	if list, ok := value.([]any); ok {
+		if operator != "$in" && operator != "$notIn" {
+			return searchError("unexpected value list")
+		}
+		for _, item := range list {
+			if !validSearchScalar(item, kind) {
+				return searchError("invalid known-field value")
+			}
+		}
+		return nil
+	}
+	if !validSearchScalar(value, kind) {
+		return searchError("invalid known-field value")
+	}
+	return nil
 }

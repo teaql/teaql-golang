@@ -257,10 +257,9 @@ func (m *RuntimeModule) And(other *RuntimeModule) *RuntimeModule {
 	}
 	combined.InitialGraphs = append(append([]*GraphNode{}, m.InitialGraphs...), other.InitialGraphs...)
 	combined.RootGraphs = append(append([]*GraphNode{}, m.RootGraphs...), other.RootGraphs...)
+	combined.CheckerRegistry = m.CheckerRegistry
 	if other.CheckerRegistry != nil {
 		combined.CheckerRegistry = other.CheckerRegistry
-	} else {
-		combined.CheckerRegistry = m.CheckerRegistry
 	}
 	return combined
 }

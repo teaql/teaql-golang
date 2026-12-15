@@ -12,9 +12,9 @@ func DefaultTableName(entityName string) string {
 				out.WriteByte('_')
 			}
 			out.WriteByte(byte(ch + 32)) // to lower
-		} else {
-			out.WriteRune(ch)
+			continue
 		}
+		out.WriteRune(ch)
 	}
 	out.WriteString("_data")
 	return out.String()

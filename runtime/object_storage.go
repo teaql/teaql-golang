@@ -124,17 +124,17 @@ func (r *storageReceipt) finish(outcome string) {
 		defer func() { _ = recover() }()
 		if r.observer != nil {
 			r.observer.RecordObjectStorage(event)
-		} else {
-			log.Printf("ObjectStorage operation=%s comment=%s trace=%s outcome=%s elapsed=%s", event.Operation, event.Comment, event.TraceID, event.Outcome, event.Elapsed)
+			return
 		}
+		log.Printf("ObjectStorage operation=%s comment=%s trace=%s outcome=%s elapsed=%s", event.Operation, event.Comment, event.TraceID, event.Outcome, event.Elapsed)
 	})
 }
 func (r *storageReceipt) result(err error) {
 	if err == nil {
 		r.finish("success")
-	} else {
-		r.finish(string(storageCode(err)))
+		return
 	}
+	r.finish(string(storageCode(err)))
 }
 func (s *ObjectStorage) Put(key core.ObjectKey, content io.ReadCloser, options core.ObjectPutOptions) (metadata *core.ObjectMetadata, err error) {
 	if content == nil {
@@ -227,11 +227,13 @@ func (s *ObjectStorage) Exists(key core.ObjectKey) (bool, error) {
 func (s *ObjectStorage) Delete(key core.ObjectKey) error {
 	invocation, r := s.start("delete")
 	var err error
-	if !key.Valid() {
-		err = &core.StorageError{Code: core.StorageInvalidInput}
-	} else {
-		err = s.provider.Delete(invocation, key)
+	deleteObject := func() error {
+		if !key.Valid() {
+			return &core.StorageError{Code: core.StorageInvalidInput}
+		}
+		return s.provider.Delete(invocation, key)
 	}
+	err = deleteObject()
 	err = sanitizedStorageError(err)
 	r.result(err)
 	return err
@@ -266,9 +268,10 @@ func (s *observedObjectStream) Read(data []byte) (int, error) {
 		n = 0
 	}
 	s.remaining -= int64(n)
-	if err == io.EOF {
+	switch {
+	case err == io.EOF:
 		s.receipt.result(nil)
-	} else if err != nil {
+	case err != nil:
 		s.closed = true
 		_ = s.inner.Close()
 		err = &core.StorageError{Code: core.StorageIO}
@@ -285,8 +288,8 @@ func (s *observedObjectStream) Close() error {
 	if err != nil {
 		err = &core.StorageError{Code: core.StorageIO}
 		s.receipt.result(err)
-	} else {
-		s.receipt.finish("cancelled")
+		return err
 	}
+	s.receipt.finish("cancelled")
 	return err
 }

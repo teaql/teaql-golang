@@ -139,7 +139,9 @@ func (t *Telemetry) emit(ctx context.Context, body string, values map[string]run
 func (t *Telemetry) lifecycle(parent context.Context, shutdown bool) error {
 	if shutdown {
 		return t.shutdown(parent)
-	} else if t.closed.Load() {
+
+	}
+	if t.closed.Load() {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 6*time.Second)
@@ -266,10 +268,11 @@ func (s *scope) CompleteRuntimeOperation(outcome string, completion map[string]r
 				s.span.SetAttributes(attributes(map[string]runtime.RuntimeAttributeValue{key: value})...)
 			}
 		}
-		if outcome == "failure" {
+		switch {
+		case outcome == "failure":
 			s.span.SetStatus(codes.Error, "TeaQL operation failed")
 			s.span.SetAttributes(attribute.String("teaql.error.type", kind), attribute.String("teaql.error.category", category))
-		} else if outcome == "success" {
+		case outcome == "success":
 			s.span.SetStatus(codes.Ok, "")
 		}
 	})

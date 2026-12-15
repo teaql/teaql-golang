@@ -65,29 +65,30 @@ func (a *OptimisticBusinessIDAllocator) AllocateBusinessID(context stdcontext.Co
 			if winnerErr != nil || len(winner) == 0 {
 				return core.BusinessIDAllocation{}, fmt.Errorf("insert Business ID space for %s: %w", scopeKey, insertErr)
 			}
-		} else {
-			current, currentOK := rows[0]["current_value"].TryU64()
-			version, versionOK := rows[0]["version"].TryU64()
-			if !currentOK || !versionOK || version == 0 {
-				return core.BusinessIDAllocation{}, fmt.Errorf("invalid Business ID sequence row for %s", scopeKey)
-			}
-			if current >= plan.MaximumSequence() {
-				return core.BusinessIDAllocation{}, &core.BusinessIDError{Code: core.BusinessIDRangeExhausted, Message: "Business ID range exhausted for " + scopeKey}
-			}
-			next := current + 1
-			changed, updateErr := a.Transport.ExecuteSql(context, &CompiledQuery{
-				Sql:    fmt.Sprintf("UPDATE teaql_business_id_space SET current_value = %s, version = version + 1, updated_at = %s WHERE scope_key = %s AND version = %s AND current_value = %s", a.Dialect.Placeholder(1), a.Dialect.Placeholder(2), a.Dialect.Placeholder(3), a.Dialect.Placeholder(4), a.Dialect.Placeholder(5)),
-				Params: []core.Value{core.ValU64(next), core.ValU64(updatedAt), core.ValText(scopeKey), core.ValU64(version), core.ValU64(current)},
-			})
-			if updateErr != nil {
-				return core.BusinessIDAllocation{}, updateErr
-			}
-			if changed == 1 {
-				return core.BusinessIDAllocation{Scope: plan.Scope(), Sequence: next}, nil
-			}
-			if changed != 0 {
-				return core.BusinessIDAllocation{}, fmt.Errorf("Business ID update for %s changed %d rows", scopeKey, changed)
-			}
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		current, currentOK := rows[0]["current_value"].TryU64()
+		version, versionOK := rows[0]["version"].TryU64()
+		if !currentOK || !versionOK || version == 0 {
+			return core.BusinessIDAllocation{}, fmt.Errorf("invalid Business ID sequence row for %s", scopeKey)
+		}
+		if current >= plan.MaximumSequence() {
+			return core.BusinessIDAllocation{}, &core.BusinessIDError{Code: core.BusinessIDRangeExhausted, Message: "Business ID range exhausted for " + scopeKey}
+		}
+		next := current + 1
+		changed, updateErr := a.Transport.ExecuteSql(context, &CompiledQuery{
+			Sql:    fmt.Sprintf("UPDATE teaql_business_id_space SET current_value = %s, version = version + 1, updated_at = %s WHERE scope_key = %s AND version = %s AND current_value = %s", a.Dialect.Placeholder(1), a.Dialect.Placeholder(2), a.Dialect.Placeholder(3), a.Dialect.Placeholder(4), a.Dialect.Placeholder(5)),
+			Params: []core.Value{core.ValU64(next), core.ValU64(updatedAt), core.ValText(scopeKey), core.ValU64(version), core.ValU64(current)},
+		})
+		if updateErr != nil {
+			return core.BusinessIDAllocation{}, updateErr
+		}
+		if changed == 1 {
+			return core.BusinessIDAllocation{Scope: plan.Scope(), Sequence: next}, nil
+		}
+		if changed != 0 {
+			return core.BusinessIDAllocation{}, fmt.Errorf("Business ID update for %s changed %d rows", scopeKey, changed)
 		}
 		time.Sleep(time.Millisecond)
 	}

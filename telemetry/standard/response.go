@@ -88,9 +88,10 @@ func (t *acknowledgementTransport) RoundTrip(request *http.Request) (*http.Respo
 	if err != nil || rejected < 0 || uint64(rejected) > limit {
 		return nil, t.invalid(batch.signal)
 	}
-	if rejected > 0 {
+	switch {
+	case rejected > 0:
 		t.health.response(batch.signal, "partial_success", uint64(rejected))
-	} else if warning {
+	case warning:
 		t.health.response(batch.signal, "warning", 0)
 	}
 	// Valid partial success is not a whole-batch failure and must not retry.

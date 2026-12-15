@@ -113,11 +113,12 @@ func NewRuntimeLogger(options RuntimeLoggingOptions) (logger *RuntimeLogger, err
 	if environment == nil {
 		environment = loggingEnvironment()
 	}
-	if options.LogName != nil {
+	switch {
+	case options.LogName != nil:
 		name = *options.LogName
-	} else if environment["TEAQL_DOMAIN"] != "" {
+	case environment["TEAQL_DOMAIN"] != "":
 		name = environment["TEAQL_DOMAIN"]
-	} else if len(options.ModelNames) == 1 {
+	case len(options.ModelNames) == 1:
 		name = options.ModelNames[0]
 	}
 	if !validLogName(name) {
@@ -152,48 +153,57 @@ func NewRuntimeLogger(options RuntimeLoggingOptions) (logger *RuntimeLogger, err
 	if endpoint == "" {
 		endpoint = filepath.Join("logs", name+".log")
 	}
-	if endpoint == "stdout" || endpoint == "stderr" || endpoint == "-" {
-		logger.stream = endpoint
-	} else {
-		if strings.HasPrefix(endpoint, "file:") {
-			parsed, parseErr := url.Parse(endpoint)
-			if parseErr != nil || (parsed.Host != "" && parsed.Host != "localhost") || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path == "" {
-				return nil, errors.New("invalid_log_endpoint")
-			}
-			endpoint = parsed.Path
-		} else if strings.Contains(endpoint, "://") {
-			return nil, errors.New("invalid_log_endpoint")
-		}
-		base := options.WorkingDirectory
-		if base == "" {
-			base, err = os.Getwd()
-			if err != nil {
-				return nil, err
-			}
-		}
-		if !filepath.IsAbs(endpoint) {
-			endpoint = filepath.Join(base, endpoint)
-		}
-		logger.Path, err = filepath.Abs(endpoint)
-		if err != nil {
-			return nil, err
-		}
-		if err = os.MkdirAll(filepath.Dir(logger.Path), 0700); err != nil {
-			return nil, err
-		}
-		parent, resolveErr := filepath.EvalSymlinks(filepath.Dir(logger.Path))
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		logger.Path = filepath.Join(parent, filepath.Base(logger.Path))
-		if resolved, resolveErr := filepath.EvalSymlinks(logger.Path); resolveErr == nil {
-			logger.Path = resolved
-		}
-		mutex, _ := loggingLocks.LoadOrStore(logger.Path, &sync.Mutex{})
-		logger.mu = mutex.(*sync.Mutex)
+	if err = logger.configureEndpoint(endpoint, options.WorkingDirectory); err != nil {
+		return nil, err
 	}
 	err = logger.emit(logger.record("INFO", "runtime.start", "TeaQL runtime started", nil))
 	return logger, err
+}
+
+func (logger *RuntimeLogger) configureEndpoint(endpoint, base string) error {
+	if endpoint == "stdout" || endpoint == "stderr" || endpoint == "-" {
+		logger.stream = endpoint
+		return nil
+	}
+	var err error
+	switch {
+	case strings.HasPrefix(endpoint, "file:"):
+		parsed, parseErr := url.Parse(endpoint)
+		if parseErr != nil || (parsed.Host != "" && parsed.Host != "localhost") || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path == "" {
+			return errors.New("invalid_log_endpoint")
+		}
+		endpoint = parsed.Path
+	case strings.Contains(endpoint, "://"):
+		return errors.New("invalid_log_endpoint")
+	}
+
+	if base == "" {
+		base, err = os.Getwd()
+		if err != nil {
+			return err
+		}
+	}
+	if !filepath.IsAbs(endpoint) {
+		endpoint = filepath.Join(base, endpoint)
+	}
+	logger.Path, err = filepath.Abs(endpoint)
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(logger.Path), 0700); err != nil {
+		return err
+	}
+	parent, resolveErr := filepath.EvalSymlinks(filepath.Dir(logger.Path))
+	if resolveErr != nil {
+		return resolveErr
+	}
+	logger.Path = filepath.Join(parent, filepath.Base(logger.Path))
+	if resolved, resolveErr := filepath.EvalSymlinks(logger.Path); resolveErr == nil {
+		logger.Path = resolved
+	}
+	mutex, _ := loggingLocks.LoadOrStore(logger.Path, &sync.Mutex{})
+	logger.mu = mutex.(*sync.Mutex)
+	return nil
 }
 
 func defaultRuntimeLogger() *RuntimeLogger {
@@ -274,13 +284,9 @@ func (l *RuntimeLogger) emit(record map[string]interface{}) error {
 	if err != nil {
 		return err
 	}
-	if l.LogFormat == "human" {
-		data, err = humanLogRecord(data)
-		if err != nil {
-			return err
-		}
-	} else {
-		data = append(data, '\n')
+	data, err = l.formatRecord(data)
+	if err != nil {
+		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -336,20 +342,12 @@ func (l *RuntimeLogger) emit(record map[string]interface{}) error {
 					continue
 				}
 				path := l.Path + "." + strconv.Itoa(number)
-				if number == l.MaxFiles {
-					err = os.Remove(path)
-				} else {
-					err = os.Rename(path, l.Path+"."+strconv.Itoa(number+1))
-				}
+				err = l.rotateFile(path, number)
 				if err != nil {
 					return err
 				}
 			}
-			if l.MaxFiles == 0 {
-				err = os.Remove(l.Path)
-			} else {
-				err = os.Rename(l.Path, l.Path+".1")
-			}
+			err = l.rotateFile(l.Path, 0)
 			if err != nil {
 				return err
 			}
@@ -370,11 +368,12 @@ func (l *RuntimeLogger) emit(record map[string]interface{}) error {
 func humanLogText(value string, escapeBackslash bool) string {
 	var output strings.Builder
 	for _, r := range value {
-		if escapeBackslash && r == '\\' {
+		switch {
+		case escapeBackslash && r == '\\':
 			output.WriteString(`\\`)
-		} else if r < 32 || (r >= 127 && r <= 159) || r == '\u2028' || r == '\u2029' {
+		case r < 32 || (r >= 127 && r <= 159) || r == '\u2028' || r == '\u2029':
 			fmt.Fprintf(&output, `\u%04x`, r)
-		} else {
+		default:
 			output.WriteRune(r)
 		}
 	}
@@ -407,13 +406,13 @@ func humanLogRecord(encoded []byte) ([]byte, error) {
 			for _, line := range strings.Split(sql, "\n") {
 				output.WriteString("    " + humanLogText(line, true) + "\n")
 			}
-		} else {
-			value, err := json.Marshal(record[key])
-			if err != nil {
-				return nil, err
-			}
-			output.WriteString("  " + humanLogText(key, true) + "=" + humanLogText(string(value), false) + "\n")
+			continue
 		}
+		value, err := json.Marshal(record[key])
+		if err != nil {
+			return nil, err
+		}
+		output.WriteString("  " + humanLogText(key, true) + "=" + humanLogText(string(value), false) + "\n")
 	}
 	return []byte(output.String()), nil
 }
@@ -481,9 +480,10 @@ func (s runtimeSQLLogSink) WriteSQLLog(metadata data_service.ExecutionMetadata) 
 		fields["trace_id"] = safe.SQLCorrelation.TraceID
 	}
 	level := "INFO"
-	if safe.ExecutionOutcome == "failure" || safe.ExecutionOutcome == "error" {
+	switch {
+	case safe.ExecutionOutcome == "failure" || safe.ExecutionOutcome == "error":
 		level = "ERROR"
-	} else if safe.ExecutionOutcome == "retrying" {
+	case safe.ExecutionOutcome == "retrying":
 		level = "WARN"
 	}
 	s.logger.Write(level, "sql."+safe.ExecutionOutcome, "TeaQL SQL execution", fields)
@@ -571,3 +571,17 @@ func (s *loggedRuntimeScope) complete(outcome string, attributes map[string]Runt
 }
 
 func (l *RuntimeLogger) String() string { return fmt.Sprintf("RuntimeLogger(%s)", l.LogName) }
+
+func (l *RuntimeLogger) formatRecord(encoded []byte) ([]byte, error) {
+	if l.LogFormat == "human" {
+		return humanLogRecord(encoded)
+	}
+	return append(encoded, '\n'), nil
+}
+
+func (l *RuntimeLogger) rotateFile(path string, number int) error {
+	if number == l.MaxFiles {
+		return os.Remove(path)
+	}
+	return os.Rename(path, l.Path+"."+strconv.Itoa(number+1))
+}

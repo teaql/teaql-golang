@@ -52,16 +52,8 @@ func (c *UserContext) executeEmptyPreparedGraph(work func() error) (err error) {
 		defer func() {
 			c.graphSaveMu.Lock()
 			defer c.graphSaveMu.Unlock()
-			if hadProvider {
-				c.resources["dataService"] = provider
-			} else {
-				delete(c.resources, "dataService")
-			}
-			if hadIDGenerator {
-				c.resources["idGenerator"] = idGenerator
-			} else {
-				delete(c.resources, "idGenerator")
-			}
+			c.restoreGraphResource("dataService", provider, hadProvider)
+			c.restoreGraphResource("idGenerator", idGenerator, hadIDGenerator)
 			c.graphSaveActive = false
 			c.graphCommitActions, c.graphRollbackActions = nil, nil
 		}()

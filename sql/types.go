@@ -99,7 +99,9 @@ func replacePostgresPlaceholders(sql string, params []core.Value, render ...func
 			if ch == '`' && i+1 < len(chars) && chars[i+1] == '`' {
 				output.WriteRune('`')
 				i++
-			} else if ch == '`' {
+				continue
+			}
+			if ch == '`' {
 				state = scanSQL
 			}
 			continue
@@ -121,7 +123,9 @@ func replacePostgresPlaceholders(sql string, params []core.Value, render ...func
 			if ch == '\'' && i+1 < len(chars) && chars[i+1] == '\'' {
 				output.WriteRune('\'')
 				i++
-			} else if ch == '\'' {
+				continue
+			}
+			if ch == '\'' {
 				state = scanSQL
 			}
 			continue
@@ -131,7 +135,9 @@ func replacePostgresPlaceholders(sql string, params []core.Value, render ...func
 			if ch == '"' && i+1 < len(chars) && chars[i+1] == '"' {
 				output.WriteRune('"')
 				i++
-			} else if ch == '"' {
+				continue
+			}
+			if ch == '"' {
 				state = scanSQL
 			}
 			continue
@@ -215,7 +221,9 @@ func replacePositionalPlaceholders(sql string, params []core.Value, kind Databas
 			if ch == '`' && i+1 < len(chars) && chars[i+1] == '`' {
 				output.WriteRune('`')
 				i++
-			} else if ch == '`' {
+				continue
+			}
+			if ch == '`' {
 				state = scanSQL
 			}
 			continue
@@ -237,7 +245,9 @@ func replacePositionalPlaceholders(sql string, params []core.Value, kind Databas
 			if ch == '\'' && i+1 < len(chars) && chars[i+1] == '\'' {
 				output.WriteRune('\'')
 				i++
-			} else if ch == '\'' {
+				continue
+			}
+			if ch == '\'' {
 				state = scanSQL
 			}
 			continue
@@ -247,7 +257,9 @@ func replacePositionalPlaceholders(sql string, params []core.Value, kind Databas
 			if ch == '"' && i+1 < len(chars) && chars[i+1] == '"' {
 				output.WriteRune('"')
 				i++
-			} else if ch == '"' {
+				continue
+			}
+			if ch == '"' {
 				state = scanSQL
 			}
 			continue
@@ -274,12 +286,12 @@ func replacePositionalPlaceholders(sql string, params []core.Value, kind Databas
 				paramIdx++
 				continue
 			}
-			if paramIdx < len(params) {
-				output.WriteString(sqlLiteral(params[paramIdx], kind))
-				paramIdx++
-			} else {
+			if paramIdx >= len(params) {
 				output.WriteRune(ch)
+				continue
 			}
+			output.WriteString(sqlLiteral(params[paramIdx], kind))
+			paramIdx++
 			continue
 		}
 		output.WriteRune(ch)

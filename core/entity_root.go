@@ -174,15 +174,11 @@ func (r *EntityRoot) CaptureFields(key EntityKey, fields []string) func(EntityKe
 					entry.Values = make(Record)
 				}
 				entry.Values[field] = CloneValue(value)
-			} else {
-				delete(entry.Values, field)
+				continue
 			}
+			delete(entry.Values, field)
 		}
-		if len(entry.Values) == 0 {
-			delete(r.changes, key.mapKey())
-		} else {
-			r.changes[key.mapKey()] = entry
-		}
+		r.storeChangeLocked(key.mapKey(), entry)
 	}
 }
 
@@ -236,11 +232,7 @@ func (r *EntityRoot) discardFieldsLocked(key EntityKey, observed Record) []strin
 			removed = append(removed, field)
 		}
 	}
-	if len(entry.Values) == 0 {
-		delete(r.changes, id)
-	} else {
-		r.changes[id] = entry
-	}
+	r.storeChangeLocked(id, entry)
 	return removed
 }
 
@@ -412,4 +404,12 @@ func (r *EntityRoot) TraceChain(key EntityKey) []*TraceNode {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return CloneTraceNodes(r.traceChains[key.mapKey()])
+}
+
+func (r *EntityRoot) storeChangeLocked(id string, entry EntityChange) {
+	if len(entry.Values) == 0 {
+		delete(r.changes, id)
+		return
+	}
+	r.changes[id] = entry
 }

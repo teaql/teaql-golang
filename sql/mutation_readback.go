@@ -58,14 +58,17 @@ func recordMutationReadback(ctx context.Context, query *CompiledQuery, source ds
 	metadata.TraceChain = path.TraceChain
 	metadata.MutationLineage = core.CloneTraceNodes(source.MutationLineage)
 	metadata.ExecutionOutcome = "success"
-	if readErr != nil {
-		metadata.ExecutionOutcome = "failure"
-		if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
-			metadata.ExecutionOutcome = "cancelled"
+	recordResult := func() {
+		if readErr != nil {
+			metadata.ExecutionOutcome = "failure"
+			if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+				metadata.ExecutionOutcome = "cancelled"
+			}
+			return
 		}
-	} else {
 		metadata.ResultCount = &count
 	}
+	recordResult()
 	// This diagnostic accompanies an already determined driver/snapshot error.
 	// A custom sink must not replace that error or prevent the caller's rollback.
 	defer func() { _ = recover() }()

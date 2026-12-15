@@ -77,11 +77,14 @@ func (n *NacosCloud) request(context stdcontext.Context, method, path string, va
 		return nil, err
 	}
 	var body io.Reader
-	if method == http.MethodGet || method == http.MethodDelete {
-		endpoint += "?" + values.Encode()
-	} else {
+	encodeParameters := func() {
+		if method == http.MethodGet || method == http.MethodDelete {
+			endpoint += "?" + values.Encode()
+			return
+		}
 		body = strings.NewReader(values.Encode())
 	}
+	encodeParameters()
 	req, err := http.NewRequestWithContext(context, method, endpoint, body)
 	if err != nil {
 		return nil, err

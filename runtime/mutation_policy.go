@@ -322,37 +322,8 @@ func (c *UserContext) ReviewMutationPlan(input *MutationPlan) (*MutationGovernan
 		policy = c.mutationPolicyRegistry.ResolveMutationPolicy(plan.RequestKey)
 	}
 	snapshot := &MutationGovernanceSnapshot{ExecutionID: plan.ExecutionID, RequestKey: plan.RequestKey}
-	if policy == nil {
-		snapshot.Source = MutationPolicyGeneratedDefault
-		snapshot.Approval = MutationPolicyApprovalNotApplicable
-		snapshot.WarningCodes = []string{MissingMutationPolicyWarning}
-	} else {
-		identity := policy.Identity()
-		decision := policy.Review(c, cloneMutationPlan(plan))
-		switch decision.Verdict {
-		case MutationDeny:
-			code := decision.Code
-			if code == "" {
-				code = "MUTATION-POLICY-DENIED"
-			}
-			return nil, &RuntimeError{Type: "MutationPolicy", Message: fmt.Sprintf("[MUTATION POLICY DENIED] %s: %s", code, decision.Message)}
-		case MutationAllow:
-			// Continue to approval verification.
-		default:
-			return nil, &RuntimeError{Type: "MutationPolicy", Message: "policy returned an invalid verdict"}
-		}
-		snapshot.Source = MutationPolicyCustomer
-		snapshot.Policy = &identity
-		snapshot.Approval = MutationPolicyApprovalMissing
-		if c.mutationPolicyApprovalProvider != nil {
-			approval := c.mutationPolicyApprovalProvider.FindMutationPolicyApproval(identity)
-			if approval != nil && approval.Policy == identity && strings.TrimSpace(approval.ApprovedBy) != "" && !approval.ApprovedAt.IsZero() {
-				snapshot.Approval = MutationPolicyApprovalApproved
-			}
-		}
-		if snapshot.Approval != MutationPolicyApprovalApproved {
-			snapshot.WarningCodes = []string{MissingMutationPolicyApprovalWarning}
-		}
+	if err := c.reviewMutationPolicy(policy, plan, snapshot); err != nil {
+		return nil, err
 	}
 	for _, operation := range plan.Operations {
 		fields := make([]string, 0, len(operation.ChangedValues))
@@ -374,6 +345,42 @@ func (c *UserContext) ReviewMutationPlan(input *MutationPlan) (*MutationGovernan
 		return nil, err
 	}
 	return cloneMutationGovernance(snapshot), nil
+}
+
+func (c *UserContext) reviewMutationPolicy(policy MutationPolicy, plan *MutationPlan, snapshot *MutationGovernanceSnapshot) error {
+	if policy == nil {
+		snapshot.Source = MutationPolicyGeneratedDefault
+		snapshot.Approval = MutationPolicyApprovalNotApplicable
+		snapshot.WarningCodes = []string{MissingMutationPolicyWarning}
+		return nil
+	}
+	identity := policy.Identity()
+	decision := policy.Review(c, cloneMutationPlan(plan))
+	switch decision.Verdict {
+	case MutationDeny:
+		code := decision.Code
+		if code == "" {
+			code = "MUTATION-POLICY-DENIED"
+		}
+		return &RuntimeError{Type: "MutationPolicy", Message: fmt.Sprintf("[MUTATION POLICY DENIED] %s: %s", code, decision.Message)}
+	case MutationAllow:
+		// Continue to approval verification.
+	default:
+		return &RuntimeError{Type: "MutationPolicy", Message: "policy returned an invalid verdict"}
+	}
+	snapshot.Source = MutationPolicyCustomer
+	snapshot.Policy = &identity
+	snapshot.Approval = MutationPolicyApprovalMissing
+	if c.mutationPolicyApprovalProvider != nil {
+		approval := c.mutationPolicyApprovalProvider.FindMutationPolicyApproval(identity)
+		if approval != nil && approval.Policy == identity && strings.TrimSpace(approval.ApprovedBy) != "" && !approval.ApprovedAt.IsZero() {
+			snapshot.Approval = MutationPolicyApprovalApproved
+		}
+	}
+	if snapshot.Approval != MutationPolicyApprovalApproved {
+		snapshot.WarningCodes = []string{MissingMutationPolicyApprovalWarning}
+	}
+	return nil
 }
 
 func (c *UserContext) emitMutationGovernanceWarning(snapshot *MutationGovernanceSnapshot, code string) {

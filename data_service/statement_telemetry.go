@@ -21,16 +21,17 @@ type SQLStreamObservation interface {
 
 func FinishSQLStream(scope SQLStatementObservation, outcome string, delivered int, err error) {
 	kind := ""
-	if err != nil {
+	switch {
+	case err != nil:
 		kind = fmt.Sprintf("%T", err)
-	} else if outcome == "failure" {
+	case outcome == "failure":
 		kind = "statement_interrupted"
 	}
 	if detailed, ok := scope.(SQLStreamObservation); ok {
 		detailed.CompleteSQLStream(outcome, delivered, kind)
-	} else {
-		FinishSQLStatement(scope, err, outcome != "failure" || err != nil)
+		return
 	}
+	FinishSQLStatement(scope, err, outcome != "failure" || err != nil)
 }
 
 // A panic/interrupted call must not be reported as successful. Never log error text.
@@ -115,10 +116,12 @@ func (scope *safeSQLStatementObservation) CompleteSQLStream(outcome string, coun
 		defer func() { _ = recover() }()
 		if detailed, ok := scope.delegate.(SQLStreamObservation); ok {
 			detailed.CompleteSQLStream(outcome, count, kind)
-		} else if outcome == "success" {
-			scope.delegate.Success()
-		} else {
-			scope.delegate.Failure(kind)
+			return
 		}
+		if outcome == "success" {
+			scope.delegate.Success()
+			return
+		}
+		scope.delegate.Failure(kind)
 	})
 }

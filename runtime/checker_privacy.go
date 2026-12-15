@@ -138,11 +138,11 @@ func inspectCheckerValue(value any) checkerValueInfo {
 			for i := 0; i < rv.NumField(); i++ {
 				field := rv.Type().Field(i)
 				info.credential = info.credential || credentialLogName(field.Name) || credentialLogName(strings.Split(field.Tag.Get("json"), ",")[0])
-				if rv.Field(i).CanInterface() {
-					visit(rv.Field(i).Interface())
-				} else {
+				if !rv.Field(i).CanInterface() {
 					info.credential = true // Opaque application internals are not safe display values.
+					continue
 				}
+				visit(rv.Field(i).Interface())
 			}
 			return
 		}
@@ -262,11 +262,14 @@ func (c *UserContext) translateCheckerResults(results []CheckResult, declaring s
 			length := checkerInputLength(*r)
 			var value any = "[REDACTED]"
 			if !credential {
-				if typed, ok := r.InputValue.(core.Value); ok {
-					value = businessMaskValue(typed)
-				} else {
+				maskArgument := func() {
+					if typed, ok := r.InputValue.(core.Value); ok {
+						value = businessMaskValue(typed)
+						return
+					}
 					value = businessMaskValue(core.Value{V: r.InputValue}).V
 				}
+				maskArgument()
 			}
 			known = append(known, info.strings...)
 			r.InputValue = value

@@ -170,30 +170,11 @@ func (w *WebAction) BindRecord(record Record) {
 }
 
 func AppendActionToDynamic(dynamic *Record, action map[string]any) {
+	var actions []Value
 	if val, ok := (*dynamic)[ActionListKey]; ok {
-		if list, isList := val.TryList(); isList {
-			list = append(list, ValJson(action))
-			(*dynamic)[ActionListKey] = ValList(list)
-			return
-		}
-		
-		var list []Value
-		if jVal, isJson := val.TryJson(); isJson {
-			if arr, ok := jVal.([]any); ok {
-				for _, item := range arr {
-					list = append(list, ValJson(item))
-				}
-			} else {
-				list = append(list, val)
-			}
-		} else {
-			list = append(list, val)
-		}
-		list = append(list, ValJson(action))
-		(*dynamic)[ActionListKey] = ValList(list)
-	} else {
-		(*dynamic)[ActionListKey] = ValList([]Value{ValJson(action)})
+		actions = actionValues(val)
 	}
+	(*dynamic)[ActionListKey] = ValList(append(actions, ValJson(action)))
 }
 
 type WebResponse struct {
@@ -289,4 +270,20 @@ func ValueToJson(v Value) any {
 func WebResponseFromEntity(entity Entity) *WebResponse {
 	record := entity.IntoRecord()
 	return SuccessWebResponse().WithData([]any{RecordToJson(record)})
+}
+
+func actionValues(val Value) []Value {
+	if list, ok := val.TryList(); ok {
+		return list
+	}
+	if raw, ok := val.TryJson(); ok {
+		if items, ok := raw.([]any); ok {
+			list := make([]Value, 0, len(items))
+			for _, item := range items {
+				list = append(list, ValJson(item))
+			}
+			return list
+		}
+	}
+	return []Value{val}
 }

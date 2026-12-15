@@ -24,9 +24,9 @@ func booleanResultAliases(entity *core.EntityDescriptor, query *core.SelectQuery
 			if property := entity.PropertyByName(field); property != nil {
 				add(field, property.ColName)
 			}
-		} else {
-			add(field, field)
+			continue
 		}
+		add(field, field)
 	}
 	// Only aggregateProjection emits group columns by physical column name.
 	// On ordinary projections, an unselected group key cannot type an output

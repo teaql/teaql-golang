@@ -53,9 +53,10 @@ func validateLifecycleVersion(kind core.MutationKind, entity string, version *in
 	}
 	rule := "invalid_version_state"
 	var versionErr *core.MutationVersionError
-	if errors.As(err, &versionErr) && versionErr.Exhausted {
+	switch {
+	case errors.As(err, &versionErr) && versionErr.Exhausted:
 		rule = "version_exhausted"
-	} else if kind == core.MutationDelete {
+	case kind == core.MutationDelete:
 		rule = "invalid_deletion_state"
 	}
 	return &RuntimeError{Type: "Check", InnerError: err, CheckResults: []CheckResult{{
@@ -76,9 +77,10 @@ func validateLedgerMutationVersions(root *core.EntityRoot) error {
 			continue
 		}
 		kind := core.MutationUpdate
-		if root.IsDeleted(key) {
+		switch {
+		case root.IsDeleted(key):
 			kind = core.MutationDelete
-		} else if len(root.Change(key)) == 0 {
+		case len(root.Change(key)) == 0:
 			continue
 		}
 		if version, known := root.OriginalVersion(key); known {
