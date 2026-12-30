@@ -138,6 +138,9 @@ func (s *RuntimeDataService) fetchAllWithIntent(context stdcontext.Context, quer
 	prepared := cloneSelectQuery(query, query.Entity)
 	if s.metadata != nil {
 		if descriptor := s.metadata.Entity(query.Entity); descriptor != nil {
+			if err := s.validateStatsFrom(prepared, descriptor); err != nil {
+				return nil, err
+			}
 			protectForwardRelationProjection(prepared, descriptor)
 		}
 	}
@@ -774,8 +777,10 @@ func (s *RuntimeDataService) enhanceRelationAggregates(context stdcontext.Contex
 			core.NewTypedTraceNode("relation", aggregate.RelationName, query.Entity+"."+aggregate.RelationName))
 		childQuery.Projection = nil
 		childQuery.ExprProjection = nil
-		childQuery.OrderBy = nil
-		childQuery.Slice = nil
+		if !aggregate.StatsFrom {
+			childQuery.OrderBy = nil
+			childQuery.Slice = nil
+		}
 		childQuery.Relations = nil
 		childQuery.RelationAggregates = nil
 		if len(childQuery.Aggregates) == 0 {
@@ -783,6 +788,12 @@ func (s *RuntimeDataService) enhanceRelationAggregates(context stdcontext.Contex
 		}
 		if !containsField(childQuery.GroupBy, relation.ForKey) {
 			childQuery.GroupBy = append(childQuery.GroupBy, relation.ForKey)
+		}
+		if aggregate.StatsFrom {
+			ensureStableIDOrder(childQuery)
+			if childQuery.Slice != nil {
+				childQuery.PartitionByField(relation.ForKey)
+			}
 		}
 		childQuery.AndFilter(core.ExprInList(relation.ForKey, ids))
 		if userCtx, ok := UserContextFrom(context); ok {
@@ -809,6 +820,12 @@ func (s *RuntimeDataService) enhanceRelationAggregates(context stdcontext.Contex
 				}
 			}
 		}
+		if aggregate.StatsFrom && !aggregate.SingleResult {
+			if err := attachStatsRows(parents, rows, relation, aggregate, parentKeys, s.metadata.Entity(relation.TargetEntity)); err != nil {
+				return err
+			}
+			continue
+		}
 		attachRelationAggregateRows(parents, rows, relation, aggregate, childQuery, parentKeys)
 	}
 	return nil
@@ -827,6 +844,8 @@ func attachEmptyRelationAggregate(parents []core.Record, aggregate *core.Relatio
 	for _, parent := range parents {
 		if aggregate.SingleResult {
 			parent[aggregate.Alias] = emptyAggregateValue(query)
+		} else if aggregate.StatsFrom {
+			parent[aggregate.Alias] = core.ValList([]core.Value{})
 		} else {
 			parent[aggregate.Alias] = core.Value{V: core.Record{}}
 		}

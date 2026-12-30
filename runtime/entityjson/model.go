@@ -799,6 +799,21 @@ func (m *Model) writeEntity(w *writer, entityType string, value any, profile run
 			}
 			var err error
 			switch raw := properties[name].V.(type) {
+			case []core.Value:
+				// Grouped query properties are lists of result records, never entity references.
+				groups := make([]any, len(raw))
+				for i, item := range raw {
+					row, ok := item.TryObject()
+					if !ok {
+						return failure("WIRE_INVALID_TYPE", childLocation.At(i), pointer(childPath, strconv.Itoa(i)))
+					}
+					fields := make(map[string]any, len(row))
+					for key, value := range row {
+						fields[key] = groupColumn{value}
+					}
+					groups[i] = fields
+				}
+				err = m.writeJSON(w, groups, childLocation, childPath, depth+1)
 			case decimal.Decimal:
 				// Reuse bounded Decimal validation before formatting an exponent.
 				err = m.writeValue(w, Field{Kind: Decimal}, properties[name], profile, childLocation, childPath, depth+1, active)
@@ -976,9 +991,28 @@ func (m *Model) writeValue(w *writer, field Field, value core.Value, profile run
 	return bad()
 }
 
+// Only grouped query properties opt into the typed scalar writers. Ordinary
+// JSON fields keep their existing type checks and size/depth limits.
+type groupColumn struct{ core.Value }
+
 func (m *Model) writeJSON(w *writer, value any, location runtime.ObjectLocation, path string, depth int) error {
 	bad := func() error { return failure("WIRE_INVALID_TYPE", location, path) }
 	switch raw := value.(type) {
+	case groupColumn:
+		var field Field
+		switch raw.V.(type) {
+		case decimal.Decimal:
+			field.Kind = Decimal
+		case time.Time:
+			field.Kind = Date
+		case core.Timestamp:
+			field.Kind = DateTime
+		case core.TimeOfDay:
+			field.Kind = Time
+		default:
+			return m.writeJSON(w, raw.V, location, path, depth)
+		}
+		return m.writeValue(w, field, raw.Value, "", location, path, depth, nil)
 	case nil:
 		return w.add("null", location, path)
 	case string:

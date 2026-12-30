@@ -168,6 +168,7 @@ func NewRelationLoadWithQuery(name string, query *SelectQuery) *RelationLoad {
 }
 
 type RelationAggregate struct {
+	StatsFrom    bool
 	Operation    *QueryOperation `json:"-"`
 	RelationName string
 	Alias        string
