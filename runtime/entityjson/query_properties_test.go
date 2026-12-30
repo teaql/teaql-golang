@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 	"github.com/teaql/teaql-golang/core"
@@ -84,5 +85,27 @@ func TestUnmarkedDynamicStateIsStillPrivate(t *testing.T) {
 		if err != nil || string(payload) != "{}" {
 			t.Fatal("unmarked dynamic state escaped", string(payload), err)
 		}
+	}
+}
+
+func TestGroupedQueryPropertiesUseBoundedScalarWriters(t *testing.T) {
+	doc := &projectionDocument{properties: core.Record{
+		"byDay": core.ValList([]core.Value{core.ValObject(core.Record{
+			"day":    core.ValDate(time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)),
+			"amount": core.ValDecimal(decimal.RequireFromString("12.30")),
+			"orders": core.ValI64(2),
+		})}),
+		"empty": core.ValList([]core.Value{}),
+	}}
+	payload, err := model(t, Limits{}).Serialize("Probe", doc)
+	if err != nil || string(payload) != `{"byDay":[{"amount":"12.30","day":"2026-10-02","orders":2}],"empty":[]}` {
+		t.Fatalf("grouped query JSON: %s %v", payload, err)
+	}
+	if _, err := model(t, Limits{MaxDepth: 2}).Serialize("Probe", doc); err == nil || !strings.Contains(err.Error(), "WIRE_JSON_LIMIT") {
+		t.Fatal("grouped query bypassed depth limit", err)
+	}
+	doc.properties["byDay"] = core.ValList([]core.Value{core.ValI64(1)})
+	if _, err := model(t, Limits{}).Serialize("Probe", doc); err == nil || !strings.Contains(err.Error(), "WIRE_INVALID_TYPE") {
+		t.Fatal("scalar group row accepted", err)
 	}
 }

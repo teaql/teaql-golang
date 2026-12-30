@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-expected=(basic business-id conformance context-derived expression-profiles fix-e-alignment mutation-policy natural-messages object-storage order-management order-quantity scalar-type-probe school-management security-foundations sqlite-lifecycle supplier-onboarding-i18n task_board trace-chain typed-runtime-spi)
+expected=(basic business-id conformance context-derived expression-profiles fix-e-alignment mutation-policy natural-messages object-storage order-management order-quantity retail-stats-from scalar-type-probe school-management security-foundations sqlite-lifecycle supplier-onboarding-i18n task_board trace-chain typed-runtime-spi)
 mapfile -t actual < <(find "$repo/examples" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
 if [[ "${actual[*]}" != "${expected[*]}" ]]; then
   echo "example inventory changed; update scripts/verify-examples.sh: ${actual[*]}" >&2
@@ -24,6 +24,7 @@ TEAQL_NATURAL_MESSAGES_EVIDENCE_DIR="$inventory_evidence/natural-messages" node 
 TEAQL_SQLITE_LIFECYCLE_EVIDENCE_DIR="$inventory_evidence/sqlite-lifecycle" node examples/sqlite-lifecycle/verify-local.cjs
 TEAQL_DISPATCH_PROFILE_EVIDENCE_DIR="$inventory_evidence/expression-profiles" bash examples/expression-profiles/verify-dispatch.sh
 bash examples/object-storage/verify.sh
+bash "$repo/examples/retail-stats-from/verify.sh"
 TEAQL_FREIGHT_QUOTE_EVIDENCE_DIR="$inventory_evidence/freight-quotes" bash examples/scalar-type-probe/verify-freight-quotes.sh
 # An example must test this checkout, never an older published runtime. Go
 # ignores dependency-module replace directives. A library's standalone go.mod
